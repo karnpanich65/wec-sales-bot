@@ -16867,6 +16867,197 @@ except Exception as _e:
     print("[R182 EXAM ERROR] " + str(_e))
 
 
+# ════════════════════════════════════════════════════════════════════
+# r183 (29 พ.ย. 69 · Growth Loop) — 2 เรื่องเทคนิค (กอง A)
+# (1) ยอดหนี้ที่ลูกค้าพิมพ์ตอนบอทถาม "รายได้" (ช่องหลัก) ถูกเก็บเป็นรายได้
+#   อาการ (Railway log 28 พ.ย. 07:03 UTC เพจ …793): บอทถามรายได้ -> ลูกค้าตอบ "ไฟแนนรถป้ายแดง 850,000 บาท"
+#   -> ช่องรายได้ = ข้อความนี้ -> "[R179 HIGH] รายได้ 850,000" ×5 + ติดป้าย "ผ่านเกณฑ์รายได้" + เกรด A
+#   ต้นเหตุ: r182 กันเฉพาะตอนรอ "รายได้ส่วนอื่น" (R110) · ช่องรายได้หลักไม่มีตัวกัน + คำ "ไฟแนน" ไม่อยู่ในคำเรื่องหนี้
+#   วิธีแก้ (แตะแค่ "เลขนี้ลงช่องไหน" ตามหลักเดียวกับ r182 ที่ Gift เคาะทาง ก · ไม่แตะเกณฑ์/ถ้อยคำ/การแจก):
+#     ตอนเก็บช่อง income (ยังว่าง) ถ้าคำเรื่องหนี้มาก่อนตัวเลขแรก และไม่มีคำเรื่องรายได้เลย -> ไม่เก็บเป็นรายได้
+#     ยอด ≥100,000 หรือมีคำ รวม/ที่ต้องปิด/คงเหลือ -> ยอดหนี้รวม (debt_total_baht · ไม่ตัดเกรด · ไม่ทับของเดิม)
+#     + โน้ตให้เซล · บอทถามรายได้ต่อตามทางเดิม · "30000 ผ่อน 5000" / มีคำรายได้ = ทางเดิม
+# (2) log [MSG] Q=… (และ print อื่นใน main.py) พิมพ์เบอร์ลูกค้าเต็ม (ค้างกอง A ตั้งแต่ 27 พ.ย.)
+#   -> ใช้ตัวปิดเบอร์ชุดเดียวกับ r175–r177 กับ print ทุกบรรทัดของ main.py (แตะแค่ข้อความ log · ชีตได้เบอร์เต็มเหมือนเดิม)
+# ปิด: R183_OFF=1 (ทั้งสองเรื่อง) · ย้อนกลับ: อัปโหลด main.py ของ 9ac7b02 (r182)
+# ════════════════════════════════════════════════════════════════════
+_R183_OFF = os.environ.get("R183_OFF", "") == "1"
+_R183_DEBT_WORDS = tuple(_R182_DEBT_WORDS) + ("ไฟแนน", "ไฟแนนซ์", "ไฟแนนท์", "finance", "ค่างวด", "งวดละ",
+                                              "ติดบูโร", "ยอดค้าง")
+_R183_DIGIT = re.compile(r"\d")
+
+
+def _r183_is_debt_income_answer(msg):
+    """True = ข้อความนี้พูดเรื่องหนี้ (คำหนี้มาก่อนตัวเลขแรก) และไม่มีคำเรื่องรายได้"""
+    try:
+        m = str(msg or "").lower()
+        if any(w in m for w in _R182_INCOME_WORDS):
+            return False
+        mo = _R183_DIGIT.search(m)
+        if not mo:
+            return False
+        head = m[:mo.start()]
+        return any(w in head for w in _R183_DEBT_WORDS)
+    except Exception:
+        return False
+
+
+def _r183_guard(state, field, msg):
+    """คืน True ถ้ากันไว้ (ไม่เก็บข้อความนี้ลงช่อง income)"""
+    if _R183_OFF or field != "income":
+        return False
+    try:
+        d = state.get("data") or {}
+        if d.get("income") or d.get("income_baht"):
+            return False
+        if not _r183_is_debt_income_answer(msg):
+            return False
+        n = None
+        try:
+            n = _bl9._parse_income(str(msg))
+        except Exception:
+            n = None
+        _tot = False
+        try:
+            _m = str(msg or "").lower()
+            if n and (int(n) >= _R182_TOTAL_MIN or any(w in _m for w in _R182_TOTAL_WORDS)) \
+                    and not d.get("debt_total_baht"):
+                d["debt_total_baht"] = int(n)
+                state["data"] = d
+                _tot = True
+        except Exception:
+            _tot = False
+        note = ("ลูกค้าแจ้งยอดหนี้/ภาระ" + (f" {int(n):,} บาท" if n else "")
+                + (" (เก็บเป็นยอดหนี้รวม ไม่ใช่ค่าผ่อน/เดือน)" if _tot else "")
+                + " ตอนบอทถามรายได้ — ไม่นับเป็นรายได้ เซลเช็คภาระอีกครั้ง")
+        _sig = state.setdefault("signals", [])
+        if note not in _sig:
+            _sig.append(note)
+        print("[R183] ข้อความตอบเรื่องหนี้ตอนถามรายได้ ไม่เก็บเป็นรายได้"
+              + (f" (ยอด {int(n):,})" if n else ""))
+        return True
+    except Exception as _e:
+        print("[R183 GUARD ERROR] " + str(_e)[:80])
+        return False
+
+
+try:
+    _R183_BASE_CAP = CalmBotEngine._capture
+
+    def _capture_r183(self, state, field, msg):
+        try:
+            if _r183_guard(state, field, msg):
+                return None
+        except Exception as _e:
+            print("[R183 CAP ERROR] " + str(_e)[:80])
+        return _R183_BASE_CAP(self, state, field, msg)
+
+    CalmBotEngine._capture = _capture_r183
+    print("[R183] ยอดหนี้ที่ลูกค้าตอบตอนถามรายได้ (ช่องหลัก) ไม่ถูกเก็บเป็นรายได้"
+          + (" · ปิดอยู่ (R183_OFF=1)" if _R183_OFF else ""))
+except Exception as _e:
+    print("[R183 INSTALL ERROR] " + str(_e))
+
+
+# ---------- (2) ปิดเบอร์ใน print ของ main.py (ต่อคิวก่อนตัวติดป้าย [EXAM] ของ r180) ----------
+_R183_PREV_PRINT = print
+
+
+def _r183_print(*args, **kwargs):
+    try:
+        if not _R183_OFF and args and isinstance(args[0], str):
+            args = (_r175_mask_text(args[0]),) + tuple(args[1:])
+    except Exception:
+        pass
+    return _R183_PREV_PRINT(*args, **kwargs)
+
+
+try:
+    if not _R183_OFF:
+        print = _r183_print     # ฟังก์ชันใน main.py หา print ที่ global ของโมดูลตอนเรียก
+    print("[R183] ปิดเบอร์ลูกค้าใน log ของ main.py ([MSG] ฯลฯ)" + (" · ปิดอยู่ (R183_OFF=1)" if _R183_OFF else ""))
+except Exception as _e:
+    print("[R183 PRINT INSTALL ERROR] " + str(_e))
+
+
+def _r183_selftest(which):
+    try:
+        def _st():
+            return {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "awaiting": "income"}
+        if which == "finance_not_income":     # 28 พ.ย. 07:03 UTC เคสจริง
+            st = _st()
+            g = _r183_guard(st, "income", "ไฟแนนรถป้ายแดง 850,000 บาท")
+            d = st["data"]
+            return (g is True and not d.get("income") and d.get("debt_total_baht") == 850000
+                    and d.get("debt_baht") is None
+                    and any("850,000" in str(x) and "ไม่นับเป็นรายได้" in str(x) for x in st["signals"]))
+        if which == "card_debt_not_income":
+            st = _st()
+            return _r183_guard(st, "income", "หนี้บัตร 280,000") is True and not st["data"].get("income")
+        if which == "income_kept":            # ของเดิม: รายได้จริง/ตัวเลขเปล่า/รายได้ก่อนหนี้ ต้องไม่ถูกกัน
+            for m in ("30000 ผ่อน 5000", "เงินเดือน 30,000 ผ่อนรถ 8,000", "ผ่อนรถ 8000 รายได้ 30000",
+                      "งานประจำเดือนละ 41,580 บาท", "76000", "สามหมื่นค่ะ", "ค่าคอม 10,000"):
+                st = _st()
+                if _r183_guard(st, "income", m) is not False:
+                    return False
+            return True
+        if which == "other_field_untouched":
+            st = _st()
+            ok = _r183_guard(st, "debt", "ไฟแนนรถ 850,000") is False
+            st2 = _st()
+            st2["data"]["income"] = "รายได้ 30,000"
+            return ok and _r183_guard(st2, "income", "ไฟแนนรถ 850,000") is False
+        if which == "engine_flow":            # เล่นผ่าน engine จริง: ช่องรายได้ต้องว่าง ไม่ขึ้น HIGH
+            eng = CalmBotEngine()
+            eng._send_to_sheets = lambda *a, **k: None
+            eng._get_fb_name = lambda *a, **k: ""
+            P = "103558845414793"
+            U = "__R183_" + str(time.time_ns() % 10**12) + "__"
+            sk = P + ":" + U
+            _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                                "awaiting": "income", "page_id": P, "chat_name": "t",
+                                "last_seen": int(time.time()), "psid": U}
+            eng.process("ไฟแนนรถป้ายแดง 850,000 บาท", U, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            ok = not d.get("income") and not d.get("income_baht") and _r179_suspect_high(d) is None
+            _lead_states.pop(sk, None)
+            return ok
+        if which == "msg_phone_masked":       # log [MSG] 28 พ.ย. พิมพ์เบอร์เต็ม (ใช้เบอร์สมมติ)
+            import io, contextlib
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                print("[MSG] (facebook) 1234567890... Grade=A | Q='0812345678\\u200b ไก่ ค่ะ' | ad_id=-")
+                print("[MSG] (facebook) 1234567890... Grade=- | Q='งานประจำเดือนละ 41,580 บาท' | ad_id=120250685344600531")
+            out = buf.getvalue()
+            return ("0812345678" not in out and "xxx-xxx-678" in out
+                    and "41,580" in out and "120250685344600531" in out)
+        return False
+    except Exception as _e:
+        __builtins__["print"]("[R183 SELFTEST ERROR] " + which + " " + str(_e)) if isinstance(__builtins__, dict) \
+            else __builtins__.print("[R183 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RE1", "หนี้ไม่ใช่รายได้ (r183)", "_r183_selftest", ("finance_not_income",), ("truthy", ""),
+         "28 พ.ย. 07:03 UTC: ถามรายได้ -> 'ไฟแนนรถป้ายแดง 850,000 บาท' ถูกเก็บเป็นรายได้ -> R179 HIGH + ป้ายผ่านเกณฑ์"),
+        ("RE2", "หนี้ไม่ใช่รายได้ (r183)", "_r183_selftest", ("card_debt_not_income",), ("truthy", ""),
+         "'หนี้บัตร 280,000' ตอนถามรายได้ ห้ามลงช่องรายได้"),
+        ("RE3", "หนี้ไม่ใช่รายได้ (r183)", "_r183_selftest", ("income_kept",), ("truthy", ""),
+         "ของเดิม: ตัวเลขเปล่า/รายได้มาก่อนหนี้/มีคำรายได้ = เก็บตามทางเดิม"),
+        ("RE4", "หนี้ไม่ใช่รายได้ (r183)", "_r183_selftest", ("other_field_untouched",), ("truthy", ""),
+         "ช่องอื่น หรือมีรายได้อยู่แล้ว = ไม่แตะ"),
+        ("RE5", "หนี้ไม่ใช่รายได้ (r183)", "_r183_selftest", ("engine_flow",), ("truthy", ""),
+         "เล่นผ่าน engine จริง: ช่องรายได้ว่าง ไม่ขึ้น [R179 HIGH]"),
+        ("RE6", "ปิดเบอร์ใน log (r183)", "_r183_selftest", ("msg_phone_masked",), ("truthy", ""),
+         "28 พ.ย.: log [MSG] Q='08x…' พิมพ์เบอร์เต็ม · เงิน/ad_id ต้องคงเดิม"),
+    ])
+    print("[R183] ข้อสอบ 6 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R183 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
