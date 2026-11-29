@@ -17058,6 +17058,85 @@ except Exception as _e:
     print("[R183 EXAM ERROR] " + str(_e))
 
 
+# =====================================================================
+# r184 · 30 พ.ย. 69 (Growth Loop) — ปิดเบอร์ใน log ของ bot_logic.py + wec_calm.py ทุกบรรทัด
+# อาการ (log จริง 29 พ.ย. 04:41:55 UTC เพจ …634): [HANDOVER] ... | '08x-xxxxxxx' พิมพ์เบอร์ลูกค้าเต็ม
+#   (บรรทัด [MSG] ถัดมาถูกปิดเป็น xxx-xxx-NNN แล้ว) — r183 ปิดแค่ print ของ main.py · r175 ปิดเฉพาะ [BOT OFF] ใน bot_logic
+#   [HANDOVER] / [DUP SEEN] อยู่ใน bot_logic.py · [ANGRY]/[STOP] อยู่ใน wec_calm.py (ยกข้อความลูกค้า 50 ตัวอักษร)
+# วิธีแก้: ห่อ print ของ bot_logic + wec_calm ให้ผ่าน _r175_mask_text (ตัวล่าสุด r177) ทุกบรรทัด แล้วส่งต่อ print เดิม
+#   (ป้าย [EXAM] ของ r180 ยังทำงาน เพราะเรียกต่อ print เดิมของโมดูล) · แตะแค่ข้อความ log ไม่แตะคำตอบลูกค้า/ชีต
+# ปิด: R184_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 949b9ad (r183)
+# =====================================================================
+_R184_OFF = os.environ.get("R184_OFF", "") == "1"
+
+
+def _r184_make_print(prev):
+    def _p(*args, **kwargs):
+        try:
+            if not _R184_OFF and args and isinstance(args[0], str):
+                args = (_r175_mask_text(args[0]),) + tuple(args[1:])
+        except Exception:
+            pass
+        return prev(*args, **kwargs)
+    return _p
+
+
+def _r184_builtin_print():
+    return __builtins__["print"] if isinstance(__builtins__, dict) else __builtins__.print
+
+
+try:
+    import bot_logic as _bl184
+    import wec_calm as _wc184
+    _R184_BL_PREV = getattr(_bl184, "print", None) or _r184_builtin_print()
+    _R184_WC_PREV = getattr(_wc184, "print", None) or _r184_builtin_print()
+    if not _R184_OFF:
+        _bl184.print = _r184_make_print(_R184_BL_PREV)
+        _wc184.print = _r184_make_print(_R184_WC_PREV)
+    print("[R184] ปิดเบอร์ลูกค้าใน log ของ bot_logic/wec_calm ([HANDOVER] ฯลฯ)" + (" · ปิดอยู่ (R184_OFF=1)" if _R184_OFF else ""))
+except Exception as _e:
+    print("[R184 INSTALL ERROR] " + str(_e))
+
+
+def _r184_selftest(which):
+    try:
+        import io, contextlib
+        import bot_logic as _b
+        import wec_calm as _w
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            if which == "handover_masked":     # 29 พ.ย. 04:41:55 UTC เคสจริง (ใช้เบอร์สมมติ)
+                _b.print("[HANDOVER] 12345678... เซลดูแลเอง ข้ามการตอบ (เหลืออีก ~6.0 ชม.) | '081-2345678'")
+                out = buf.getvalue()
+                return "081-2345678" not in out and "xxx-xxx-678" in out and "~6.0" in out
+            if which == "calm_masked":         # [ANGRY]/[STOP] ใน wec_calm ยกข้อความลูกค้า
+                _w.print("[STOP] 12345678... ระดับ 1 page=1 | 'โทรมา 0812345678 ได้เลย'")
+                out = buf.getvalue()
+                return "0812345678" not in out and "xxx-xxx-678" in out
+            if which == "money_kept":          # เงิน/ad_id/เวลา ต้องคงเดิม
+                _b.print("[DUP SEEN] 12345678… | 'ภาระผ่อนต่อเดือน 25,000 ค่ะ' ad_id=120252806975820312 ถึง12.00")
+                out = buf.getvalue()
+                return "25,000" in out and "120252806975820312" in out and "12.00" in out
+        return False
+    except Exception as _e:
+        _r184_builtin_print()("[R184 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RH1", "ปิดเบอร์ใน log (r184)", "_r184_selftest", ("handover_masked",), ("truthy", ""),
+         "29 พ.ย. 04:41:55 UTC: log [HANDOVER] (bot_logic) พิมพ์เบอร์ลูกค้าเต็ม"),
+        ("RH2", "ปิดเบอร์ใน log (r184)", "_r184_selftest", ("calm_masked",), ("truthy", ""),
+         "log [STOP]/[ANGRY] (wec_calm) ยกข้อความลูกค้า ต้องปิดเบอร์"),
+        ("RH3", "ปิดเบอร์ใน log (r184)", "_r184_selftest", ("money_kept",), ("truthy", ""),
+         "ของเดิม: เงิน/ad_id/เวลา ใน log ต้องคงเดิม"),
+    ])
+    print("[R184] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R184 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
