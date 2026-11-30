@@ -17137,6 +17137,148 @@ except Exception as _e:
     print("[R184 EXAM ERROR] " + str(_e))
 
 
+
+# =====================================================================
+# r185 — 2026-12-01 (Growth Loop) · ตัดข้อความว่างในประวัติก่อนส่ง AI
+# อาการ (log 30 พ.ย. 14:27/14:28 UTC เพจ …209): [HANDOVER EXPIRED] บอทกลับมาตอบเอง
+#   -> [CLAUDE ERROR] 400 "messages.4: user messages must have non-empty content" ×2
+#   -> ลูกค้าบอกเงินเดือน+หนี้ แล้วถาม "เครดิตไม่ดีมีโอกาสผ่านไหม" ได้แค่ข้อความสำรอง 2 รอบ
+# สาเหตุ: ระหว่างเซลดูแล (handover) bot_logic บันทึก _log(user, msg, "") = คำตอบบอทว่าง
+#   ค้างในประวัติ 10 ท่อน -> Anthropic ปฏิเสธทั้งคำขอ
+# แก้: ดัก requests.post ที่ไป Anthropic -> ตัดข้อความว่าง (str/บล็อก text ว่าง) ·
+#   รวมข้อความ role เดียวกันที่ติดกัน · ตัด assistant หัวแถว · ถ้าตัดแล้วไม่เหลือ = ส่งของเดิม
+#   ไม่แตะ system/กล่อง r181/ถ้อยคำบอท · ห่อ try/except ทุกจุด
+# log: [R185 CLEAN] · ปิด: R185_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 7b1ba16 (r184)
+# =====================================================================
+_R185_OFF = os.environ.get("R185_OFF", "") == "1"
+
+
+def _r185_text_of(c):
+    if isinstance(c, str):
+        return c.strip()
+    if isinstance(c, list):
+        out = []
+        for b in c:
+            if isinstance(b, dict) and b.get("type", "text") == "text":
+                t = str(b.get("text") or "").strip()
+                if t:
+                    out.append(dict(b, text=t))
+            elif b:
+                out.append(b)          # รูป/บล็อกอื่น เก็บไว้ตามเดิม
+        return out
+    return c
+
+
+def _r185_clean_messages(msgs):
+    """คืน (messages ใหม่, จำนวนท่อนที่ตัด/รวม) · ปิดอยู่หรือพัง = คืนของเดิม"""
+    if _R185_OFF or not isinstance(msgs, list):
+        return msgs, 0
+    try:
+        out = []
+        changed = 0
+        for m in msgs:
+            if not isinstance(m, dict):
+                out.append(m)
+                continue
+            c = _r185_text_of(m.get("content"))
+            if not c:
+                changed += 1
+                continue
+            if out and isinstance(out[-1], dict) and out[-1].get("role") == m.get("role") \
+                    and isinstance(out[-1].get("content"), str) and isinstance(c, str):
+                out[-1] = dict(out[-1], content=out[-1]["content"] + "\n" + c)
+                changed += 1
+                continue
+            if c != m.get("content"):
+                changed += 1
+            out.append(dict(m, content=c))
+        while out and isinstance(out[0], dict) and out[0].get("role") == "assistant":
+            out.pop(0)
+            changed += 1
+        if not out:
+            return msgs, 0
+        return out, changed
+    except Exception as _e:
+        print("[R185 CLEAN ERROR] " + str(_e)[:80])
+        return msgs, 0
+
+
+try:
+    _R185_BASE_POST = requests.post
+
+    def _r185_post(url, *a, **kw):
+        try:
+            if url == _bl9.ANTHROPIC_URL and isinstance(kw.get("json"), dict) \
+                    and isinstance(kw["json"].get("messages"), list):
+                new, n = _r185_clean_messages(kw["json"]["messages"])
+                if n:
+                    body = dict(kw["json"])
+                    body["messages"] = new
+                    kw["json"] = body
+                    print(f"[R185 CLEAN] ตัด/รวมข้อความว่างในประวัติ {n} ท่อน ก่อนส่ง AI")
+        except Exception as _e:
+            print("[R185 POST ERROR] " + str(_e)[:80])
+        return _R185_BASE_POST(url, *a, **kw)
+
+    requests.post = _r185_post
+    print("[R185] ตัดข้อความว่างในประวัติก่อนส่ง AI (กัน CLAUDE ERROR 400 หลังเซลคืนบอท)"
+          + (" · ปิดอยู่ (R185_OFF=1)" if _R185_OFF else ""))
+except Exception as _e:
+    print("[R185 INSTALL ERROR] " + str(_e))
+
+
+def _r185_selftest(which):
+    try:
+        if which == "handover_gap":      # 30 พ.ย. 14:27 UTC รูปแบบจริง (ข้อความสมมติ)
+            msgs = [{"role": "user", "content": "สนใจครับ"},
+                    {"role": "assistant", "content": "ขอเบอร์ติดต่อกลับหน่อยค่ะ"},
+                    {"role": "user", "content": "ยังติดอยู่ครับ"},
+                    {"role": "assistant", "content": ""},
+                    {"role": "user", "content": "ชื่อ สมชาย"},
+                    {"role": "assistant", "content": ""},
+                    {"role": "user", "content": "ฐานเงินเดือน22690\nหนี้ประมาณ350000"}]
+            new, n = _r185_clean_messages(msgs)
+            ok_empty = all((m.get("content") or "").strip() for m in new)
+            ok_alt = all(new[i]["role"] != new[i + 1]["role"] for i in range(len(new) - 1))
+            return (n > 0 and ok_empty and ok_alt and new[0]["role"] == "user"
+                    and new[-1]["role"] == "user" and "22690" in new[-1]["content"]
+                    and "ยังติดอยู่ครับ" in new[-1]["content"])
+        if which == "post_cleaned":      # ผ่าน requests.post จริงของระบบ (ไม่ยิงเน็ต)
+            sent = []
+            real = globals()["_R185_BASE_POST"]
+            try:
+                globals()["_R185_BASE_POST"] = lambda url, *a, **kw: sent.append(kw.get("json"))
+                requests.post(_bl9.ANTHROPIC_URL, json={"model": "x", "messages": [
+                    {"role": "assistant", "content": ""}, {"role": "user", "content": "a"},
+                    {"role": "assistant", "content": "  "}, {"role": "user", "content": "b"}]})
+            finally:
+                globals()["_R185_BASE_POST"] = real
+            ms = (sent[-1] or {}).get("messages") if sent else None
+            return ms == [{"role": "user", "content": "a\nb"}]
+        if which == "normal_untouched":  # ประวัติปกติ ต้องไม่ถูกแตะเลย
+            msgs = [{"role": "user", "content": "สนใจ"}, {"role": "assistant", "content": "ค่ะ"},
+                    {"role": "user", "content": "รายได้ 30,000"}]
+            new, n = _r185_clean_messages(msgs)
+            return n == 0 and new == msgs
+        return False
+    except Exception as _e:
+        print("[R185 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RJ1", "ประวัติว่างก่อนส่ง AI (r185)", "_r185_selftest", ("handover_gap",), ("truthy", ""),
+         "30 พ.ย. 14:27 UTC: หลังเซลคืนบอท ประวัติมีคำตอบว่าง -> CLAUDE ERROR 400 ลูกค้าได้ข้อความสำรอง"),
+        ("RJ2", "ประวัติว่างก่อนส่ง AI (r185)", "_r185_selftest", ("post_cleaned",), ("truthy", ""),
+         "payload ที่ส่ง Anthropic จริงต้องไม่มีข้อความว่าง + role สลับกัน"),
+        ("RJ3", "ประวัติว่างก่อนส่ง AI (r185)", "_r185_selftest", ("normal_untouched",), ("truthy", ""),
+         "ของเดิม: ประวัติปกติห้ามถูกแก้"),
+    ])
+    print("[R185] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R185 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
