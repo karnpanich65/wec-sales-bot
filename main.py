@@ -17279,6 +17279,110 @@ try:
 except Exception as _e:
     print("[R185 EXAM ERROR] " + str(_e))
 
+
+# =====================================================================
+# r186 — 2026-12-03 (Growth Loop) · ปิด access token ใน log ทุกโมดูล
+# อาการ (log จริง 2 ธ.ค. 00:25:43 UTC): [TYPING ERROR] HTTPSConnectionPool(... url: /v19.0/me/messages?access_token=EA…
+#   (เน็ตหลุด Errno 101) -> ข้อความ exception ของ requests มี URL เต็ม = page token หลุดลง log Railway ทั้งเส้น
+#   _scrub เดิมกันเฉพาะหน้า /review-log · r183/r184 ปิดแค่เบอร์ลูกค้า ไม่แตะ token
+# แก้: ห่อ print ของ main.py + bot_logic + wec_calm + pg_store ให้ตัดค่า access_token=… / 'access_token': '…' /
+#   สตริงหน้าตา token Meta (EA + ตัวอักษรยาว ≥60) / sk-ant-… เป็น «redacted» ทุกบรรทัด แล้วส่งต่อ print เดิม
+#   (ปิดเบอร์ r183/r184 + ป้าย [EXAM] r180 ยังทำงาน) · แตะแค่ข้อความ log ไม่แตะคำตอบลูกค้า/ชีต/ตัวแปร
+# log: [R186] ตอนเปิดเครื่อง · ปิด: R186_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 11cbe4d (r185)
+# =====================================================================
+_R186_OFF = os.environ.get("R186_OFF", "") == "1"
+_R186_PATS = [
+    (re.compile(r"(access_token=)[^&\s'\")]+"), r"\1«redacted»"),
+    (re.compile(r"""(['"]access_token['"]\s*:\s*['"])[^'"]+"""), r"\1«redacted»"),
+    (re.compile(r"\bEA[A-Za-z0-9]{60,}"), "«redacted»"),
+    (re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"), "«redacted»"),
+]
+
+
+def _r186_scrub(text):
+    try:
+        out = text
+        for rx, rep in _R186_PATS:
+            out = rx.sub(rep, out)
+        return out
+    except Exception:
+        return text
+
+
+def _r186_make_print(prev):
+    def _p(*args, **kwargs):
+        try:
+            if not _R186_OFF and args:
+                args = tuple(_r186_scrub(a) if isinstance(a, str) else a for a in args)
+        except Exception:
+            pass
+        return prev(*args, **kwargs)
+    return _p
+
+
+try:
+    _R186_MAIN_PREV = print
+    if not _R186_OFF:
+        print = _r186_make_print(_R186_MAIN_PREV)   # ฟังก์ชันใน main.py หา print ที่ global ตอนเรียก
+    _R186_MODS = []
+    for _mn in ("bot_logic", "wec_calm", "pg_store"):
+        try:
+            _m186 = __import__(_mn)
+            _prev186 = getattr(_m186, "print", None) or _r184_builtin_print()
+            if not _R186_OFF:
+                _m186.print = _r186_make_print(_prev186)
+            _R186_MODS.append(_mn)
+        except Exception as _e:
+            print("[R186 MOD SKIP] " + _mn + " " + str(_e)[:60])
+    print("[R186] ปิด access token ใน log (main + " + ", ".join(_R186_MODS) + ")"
+          + (" · ปิดอยู่ (R186_OFF=1)" if _R186_OFF else ""))
+except Exception as _e:
+    print("[R186 INSTALL ERROR] " + str(_e))
+
+
+def _r186_selftest(which):
+    FAKE = "EA" + "Bx7Qz" * 30          # token สมมติ ไม่ใช่ของจริง
+    try:
+        import io, contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            if which == "typing_error_masked":     # 2 ธ.ค. 00:25:43 UTC รูปแบบจริง (token สมมติ)
+                print("[TYPING ERROR] HTTPSConnectionPool(host='graph.facebook.com', port=443): Max retries exceeded "
+                      "with url: /v19.0/me/messages?access_token=" + FAKE + " (Caused by NewConnectionError(...))")
+                out = buf.getvalue()
+                return FAKE not in out and "access_token=«redacted»" in out and "Max retries" in out
+            if which == "module_masked":           # bot_logic / wec_calm พิมพ์ dict params
+                import bot_logic as _b
+                import wec_calm as _w
+                _b.print("[X ERROR] params={'access_token': '" + FAKE + "'}")
+                _w.print("[Y] bare " + FAKE + " end")
+                out = buf.getvalue()
+                return FAKE not in out and out.count("«redacted»") >= 2 and "end" in out
+            if which == "normal_untouched":        # ของเดิม: ข้อความปกติ/เงิน/ad_id/message_id ต้องคงเดิม + ปิดเบอร์ยังทำงาน
+                print("[FB SEND OK] message_id=m_uVPx51Lw_UGtlfzQZmjCYxrxfTgczQt1h5WJDKwvLIHPHywqHDQ3NQ")
+                print("[MSG] (facebook) 1234567890... Grade=- | Q='0812345678 เงินเดือน 41,580' | ad_id=120250783904670311")
+                out = buf.getvalue()
+                return ("m_uVPx51Lw_UGtlfzQZmjCYxrxfTgczQt1h5WJDKwvLIHPHywqHDQ3NQ" in out and "«redacted»" not in out
+                        and "41,580" in out and "120250783904670311" in out and "0812345678" not in out)
+        return False
+    except Exception as _e:
+        _r184_builtin_print()("[R186 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RK1", "ปิด token ใน log (r186)", "_r186_selftest", ("typing_error_masked",), ("truthy", ""),
+         "2 ธ.ค. 00:25 UTC: [TYPING ERROR] เน็ตหลุด -> exception พิมพ์ URL พร้อม access_token เต็ม"),
+        ("RK2", "ปิด token ใน log (r186)", "_r186_selftest", ("module_masked",), ("truthy", ""),
+         "print ของ bot_logic/wec_calm ที่มี token (params dict / สตริงเปล่า) ต้องถูกตัด"),
+        ("RK3", "ปิด token ใน log (r186)", "_r186_selftest", ("normal_untouched",), ("truthy", ""),
+         "ของเดิม: message_id/เงิน/ad_id คงเดิม · ปิดเบอร์ยังทำงาน"),
+    ])
+    print("[R186] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R186 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
