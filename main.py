@@ -17383,6 +17383,142 @@ try:
 except Exception as _e:
     print("[R186 EXAM ERROR] " + str(_e))
 
+
+# ════════════════════════════════════════════════════════════════════
+# r187 (4 ธ.ค. 69 · Growth Loop) — ตัวเลขโปร/ราคา/งบ ที่ลูกค้าพิมพ์ตอนบอทถาม "รายได้" ถูกเก็บเป็นรายได้ (กอง A)
+#   อาการ (Railway log 3 ธ.ค. 06:52 UTC เพจ …209): บอทรอคำตอบรายได้ -> ลูกค้าพิมพ์
+#     "สนใจคอนโดมี cash back 8 แสน มีโครงการอะไรบ้าง" -> [HARVEST] เก็บ income = 'สนใจคอนโดมี cash back 8 แสน'
+#     -> ป้าย "ผ่านเกณฑ์รายได้" + [R147] N2 รายได้ 800000 · ลูกค้าบอกรายได้จริง "รวมแล้ว 30000 กว่า" ทีหลัง
+#     -> [R156] ไม่เขียนทับ + [R154 KNOWN] ตัดคำถามรายได้ -> ชีต/เซลได้รายได้ 800,000 (ผิด)
+#   ต้นเหตุ: r183 กันเฉพาะคำเรื่องหนี้ · คำเรื่องโปร/ราคา/งบ (cash back, เงินคืน, ส่วนลด, ราคา, งบ, ดาวน์) ไม่มีตัวกัน
+#   วิธีแก้ (หลักเดียวกับ r183 — แตะแค่ "เลขนี้ลงช่องไหน" · ไม่แตะเกณฑ์/ถ้อยคำ/การแจก):
+#     ตอนเก็บช่อง income (ยังว่าง) ถ้าคำโปร/ราคา/งบ มาก่อนตัวเลขแรก และไม่มีคำเรื่องรายได้ -> ไม่เก็บเป็นรายได้
+#     + โน้ตให้เซล · บอทถามรายได้ต่อตามทางเดิม · มีคำรายได้ / ตัวเลขเปล่า = ทางเดิม
+# ปิด: R187_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 92318b6 (r186)
+# ════════════════════════════════════════════════════════════════════
+_R187_OFF = os.environ.get("R187_OFF", "") == "1"
+_R187_PROMO_WORDS = ("cash back", "cashback", "cash-back", "แคชแบ็ก", "แคชแบ็ค", "แคชแบค", "เงินคืน",
+                     "ส่วนลด", "ลดราคา", "โปรโมชั่น", "โปรโมชัน", "ราคา", "งบ", "เงินดาวน์", "ดาวน์")
+_R187_DIGIT = re.compile(r"\d")
+
+
+def _r187_is_promo_income_answer(msg):
+    """True = คำโปร/ราคา/งบ มาก่อนตัวเลขแรก และไม่มีคำเรื่องรายได้"""
+    try:
+        m = str(msg or "").lower()
+        if any(w in m for w in _R182_INCOME_WORDS):
+            return False
+        mo = _R187_DIGIT.search(m)
+        if not mo:
+            return False
+        head = m[:mo.start()]
+        return any(w in head for w in _R187_PROMO_WORDS)
+    except Exception:
+        return False
+
+
+def _r187_guard(state, field, msg):
+    """คืน True ถ้ากันไว้ (ไม่เก็บข้อความนี้ลงช่อง income)"""
+    if _R187_OFF or field != "income":
+        return False
+    try:
+        d = state.get("data") or {}
+        if d.get("income") or d.get("income_baht"):
+            return False
+        if not _r187_is_promo_income_answer(msg):
+            return False
+        note = ("ลูกค้าพิมพ์ตัวเลขเรื่องโปร/ราคา/งบ ตอนบอทถามรายได้ ('" + str(msg)[:40]
+                + "') — ไม่นับเป็นรายได้")
+        _sig = state.setdefault("signals", [])
+        if note not in _sig:
+            _sig.append(note)
+        print("[R187] ตัวเลขโปร/ราคา/งบ ตอนถามรายได้ ไม่เก็บเป็นรายได้")
+        return True
+    except Exception as _e:
+        print("[R187 GUARD ERROR] " + str(_e)[:80])
+        return False
+
+
+try:
+    _R187_BASE_CAP = CalmBotEngine._capture
+
+    def _capture_r187(self, state, field, msg):
+        try:
+            if _r187_guard(state, field, msg):
+                return None
+        except Exception as _e:
+            print("[R187 CAP ERROR] " + str(_e)[:80])
+        return _R187_BASE_CAP(self, state, field, msg)
+
+    CalmBotEngine._capture = _capture_r187
+    print("[R187] ตัวเลขโปร/ราคา/งบ ที่ลูกค้าพิมพ์ตอนถามรายได้ ไม่ถูกเก็บเป็นรายได้"
+          + (" · ปิดอยู่ (R187_OFF=1)" if _R187_OFF else ""))
+except Exception as _e:
+    print("[R187 INSTALL ERROR] " + str(_e))
+
+
+def _r187_selftest(which):
+    try:
+        def _st():
+            return {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "awaiting": "income"}
+        if which == "cashback_not_income":     # 3 ธ.ค. 06:52 UTC เคสจริง (ท่อนที่ HARVEST ตัดมา)
+            st = _st()
+            g = _r187_guard(st, "income", "สนใจคอนโดมี cash back 8 แสน")
+            return (g is True and not st["data"].get("income")
+                    and any("ไม่นับเป็นรายได้" in str(x) for x in st["signals"]))
+        if which == "price_budget_not_income":
+            for m in ("งบวางไว้ 2-3 ล้านครับ", "ราคา 1.5 ล้านใช่ไหม", "เงินคืน 50,000 ได้จริงไหม"):
+                st = _st()
+                if _r187_guard(st, "income", m) is not True or st["data"].get("income"):
+                    return False
+            return True
+        if which == "income_kept":             # ของเดิม: รายได้จริงต้องไม่ถูกกัน
+            for m in ("30000 ผ่อน 5000", "เงินเดือน 30,000 ผ่อนรถ 8,000", "งานประจำเดือนละ 41,580 บาท",
+                      "76000", "รายได้ 45,000 งบ 3 ล้าน", "ค่าคอม 10,000", "รวมแล้ว 30000 กว่าครับ"):
+                st = _st()
+                if _r187_guard(st, "income", m) is not False:
+                    return False
+            st2 = _st()
+            st2["data"]["income"] = "รายได้ 30,000"
+            return (_r187_guard(st2, "income", "cash back 8 แสน") is False
+                    and _r187_guard(_st(), "debt", "งบ 8 แสน") is False)
+        if which == "engine_flow":             # เล่นผ่าน engine จริง (ข้อความเต็ม) -> ช่องรายได้ต้องว่าง
+            eng = CalmBotEngine()
+            eng._send_to_sheets = lambda *a, **k: None
+            eng._get_fb_name = lambda *a, **k: ""
+            P = "100899675332209"
+            U = "__R187_" + str(time.time_ns() % 10**12) + "__"
+            sk = P + ":" + U
+            _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                                "awaiting": "income", "page_id": P, "chat_name": "t",
+                                "last_seen": int(time.time()), "psid": U}
+            eng.process("สนใจคอนโดมี cash back 8 แสน มีโครงการอะไรบ้างครับ", U, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            ok = not d.get("income") and not d.get("income_baht")
+            _lead_states.pop(sk, None)
+            return ok
+        return False
+    except Exception as _e:
+        _r184_builtin_print()("[R187 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RL1", "โปร/ราคาไม่ใช่รายได้ (r187)", "_r187_selftest", ("cashback_not_income",), ("truthy", ""),
+         "3 ธ.ค. 06:52 UTC: ถามรายได้ -> 'สนใจคอนโดมี cash back 8 แสน' ถูกเก็บเป็นรายได้ 800,000 + ป้ายผ่านเกณฑ์"),
+        ("RL2", "โปร/ราคาไม่ใช่รายได้ (r187)", "_r187_selftest", ("price_budget_not_income",), ("truthy", ""),
+         "งบ/ราคา/เงินคืน ตอนถามรายได้ ห้ามลงช่องรายได้"),
+        ("RL3", "โปร/ราคาไม่ใช่รายได้ (r187)", "_r187_selftest", ("income_kept",), ("truthy", ""),
+         "ของเดิม: รายได้จริง/ตัวเลขเปล่า/มีคำรายได้ = เก็บตามทางเดิม · ช่องอื่นไม่แตะ"),
+        ("RL4", "โปร/ราคาไม่ใช่รายได้ (r187)", "_r187_selftest", ("engine_flow",), ("truthy", ""),
+         "เล่นผ่าน engine จริง (HARVEST ข้อความตอบ+ถาม): ช่องรายได้ว่าง"),
+    ])
+    print("[R187] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R187 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
