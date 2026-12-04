@@ -17519,6 +17519,262 @@ except Exception as _e:
     print("[R187 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r188 (4 ธ.ค. 69 · Gift ส่งแชทจริง "รายนี้เค้าจะฝากปล่อยเช่า ไม่ได้จะลงทุนเพิ่ม")
+# เคสจริง (log 3–4 ธ.ค. แชท 29232298… เพจ 108248514185091):
+#   1) "มีห้อง1นอน1น้ำ ที่ ...บางนา" -> r119 เจอคำสายเจ้าของ -> ถามยืนยันด้วยคำถามที่ไม่มีตัวเลือก "เจ้าของหาผู้เช่า"
+#   2) "ไม่สิ ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า" -> r167 อ่าน "เจ้าของ" เป็นอาชีพ (เจ้าของกิจการ) -> ถามรายได้
+#      (r119 ไม่ได้อ่านคำตอบเลย เพราะ r167 ตอบก่อน)
+#   3) "ห้องไม่ได้มีภาระนะครับ" -> r119 ตัดสิน "ตอบไม่ชัด + มีหลักฐานนักลงทุน" (แค่เคยถามรายได้) -> ล็อกสายซื้อถาวร
+#   4) "แล้วมันเกี่ยวอะไรกับที่ผม จะให้ช่วยหาลูกค้ามาเช่าห้องครับ" -> ยังถามรายได้วน · Gift ต้องตอบเอง
+# แก้ (ชั้นนอก ไม่แตะเกรด/กฎแจก/ชีต):
+#   ก) r167 "ตอบแค่อาชีพ": ข้อความที่บอกว่าเป็นเจ้าของห้อง/อยากหาคนเช่า ไม่ใช่อาชีพ · ไม่ตอบแทน r119 ตอนรอยืนยันสาย
+#   ข) r119 อ่านคำตอบ: "เป็นเจ้าของห้อง / หาคนเช่า / ฝากเช่า / มีห้องแล้ว" = สายเจ้าของ (เว้นมีคำตั้งใจซื้อเพิ่ม)
+#   ค) คำถามยืนยันตอนเจอคำสายเจ้าของ = มีตัวเลือก "มีห้องแล้วอยากหาผู้เช่า" ชัดๆ
+#   ง) ล็อกสายซื้อเพราะ "ตอบไม่ชัด" -> ลูกค้าพูดชัดภายหลังว่าเป็นเจ้าของ/ให้หาผู้เช่า = ถามยืนยันได้อีก 1 ครั้ง
+#   จ) คำว่า "เจ้าของห้อง / ให้หาลูกค้ามาเช่า" นับเป็นสัญญาณเจ้าของ (ของเดิมไม่มี)
+#   ฉ) ตอบรับเจ้าของฝากเช่า + ช่องทางไลน์ @starcondo (ตามที่ Gift ตอบเองในแชทนี้) แล้วเก็บข้อมูลต่อเหมือนเดิม
+# ปิด: R188_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ d3f061b (r187)
+# ======================================================================
+_R188_OFF = os.environ.get("R188_OFF", "") == "1"
+_R188_OWNER_SAY = ("เจ้าของห้อง", "เจ้าของคอนโด", "เป็นเจ้าของ", "หาคนเช่า", "หาผู้เช่า", "หาคนมาเช่า",
+                   "หาลูกค้ามาเช่า", "ฝากปล่อยเช่า", "ฝากเช่า", "มีห้องแล้ว", "มีห้องอยู่แล้ว",
+                   "ห้องของผม", "ห้องของหนู", "ปล่อยห้อง")
+R188_OWN_CONFIRM_Q = ("ขอเช็กให้ชัดนิดนึงนะครับ ลูกค้ามีห้องอยู่แล้ว อยากให้ช่วยหาผู้เช่า "
+                      "หรือสนใจซื้อคอนโดเพิ่มไว้ปล่อยเช่าครับ")
+R188_OWN_CONFIRM_Q_F = ("ขอเช็กให้ชัดนิดนึงนะคะ ลูกค้ามีห้องอยู่แล้ว อยากให้ช่วยหาผู้เช่า "
+                        "หรือสนใจซื้อคอนโดเพิ่มไว้ปล่อยเช่าคะ")
+R188_OWN_REASK_Q = ("ขอโทษครับ เมื่อกี้เข้าใจผิดเอง ขอเช็กอีกนิดนะครับ "
+                    "ลูกค้ามีห้องอยู่แล้ว อยากให้ช่วยหาผู้เช่าใช่ไหมครับ")
+R188_OWN_REASK_Q_F = ("ขอโทษค่ะ เมื่อกี้เข้าใจผิดเอง ขอเช็กอีกนิดนะคะ "
+                      "ลูกค้ามีห้องอยู่แล้ว อยากให้ช่วยหาผู้เช่าใช่ไหมคะ")
+R188_ACK_RENT = ("ได้เลยครับ ทางเรารับดูแลปล่อยเช่าให้ครับ ไม่จำเป็นต้องซื้อผ่านเราก็ฝากได้ "
+                 "ส่งรูปและข้อมูลห้องทางไลน์ @starcondo ได้เลยครับ "
+                 "หรือให้ผมเก็บข้อมูลสั้นๆ ส่งต่อทีมปล่อยเช่าก็ได้ครับ")
+R188_ACK_RENT_F = ("ได้เลยค่ะ ทางเรารับดูแลปล่อยเช่าให้ค่ะ ไม่จำเป็นต้องซื้อผ่านเราก็ฝากได้ "
+                   "ส่งรูปและข้อมูลห้องทางไลน์ @starcondo ได้เลยค่ะ "
+                   "หรือให้เก็บข้อมูลสั้นๆ ส่งต่อทีมปล่อยเช่าก็ได้ค่ะ")
+_R188_TL = threading.local()
+
+
+def _r188_owner_said(msg):
+    t = str(msg or "").replace(" ", "")
+    if not any(w in t for w in _R188_OWNER_SAY):
+        return False
+    try:
+        if any(w in t for w in _bl9._BUY_INTENT_WORDS):
+            return False                       # มีห้องแล้วแต่ตั้งใจซื้อเพิ่ม = สายลงทุน (กติกาเดิม)
+    except Exception:
+        pass
+    return True
+
+
+if not _R188_OFF:
+    # ---- (จ) สัญญาณเจ้าของที่ของเดิมไม่มี ----
+    try:
+        _bl9._OWN_HAVE_WORDS = tuple(_bl9._OWN_HAVE_WORDS) + ("เจ้าของห้อง", "เจ้าของคอนโด", "เป็นเจ้าของ")
+        _bl9._OWN_ENTRUST_WORDS = tuple(_bl9._OWN_ENTRUST_WORDS) + (
+            "หาลูกค้ามาเช่า", "ช่วยหาลูกค้ามาเช่า", "หาคนมาเช่า", "อยากหาคนเช่า", "อยากหาผู้เช่า")
+        print("[R188] สัญญาณเจ้าของ: เพิ่ม 'เจ้าของห้อง/ให้หาคนมาเช่า'")
+    except Exception as _e:
+        print("[R188 WORDS ERROR] " + str(_e))
+
+    # ---- (ก) r167 ไม่อ่าน 'เจ้าของห้อง' เป็นอาชีพ · ไม่แย่งตอบตอน r119 รอยืนยัน ----
+    try:
+        _R188_BASE_JOB = _r167_job_only
+
+        def _r167_job_only(msg):
+            if _r188_owner_said(msg):
+                return None
+            return _R188_BASE_JOB(msg)
+
+        _R188_BASE_PRE = _r167_pre
+
+        def _r167_pre(self, st, msg, user_id, gender):
+            if isinstance(st, dict) and st.get("_r119_wait"):
+                return None
+            return _R188_BASE_PRE(self, st, msg, user_id, gender)
+        print("[R188] r167: 'เจ้าของห้อง/หาคนเช่า' ไม่ใช่อาชีพ · ไม่แย่งตอบตอนรอยืนยันสาย")
+    except Exception as _e:
+        print("[R188 R167 ERROR] " + str(_e))
+
+    # ---- (ข) r119 อ่านคำตอบยืนยัน: บอกว่าเป็นเจ้าของ = สายเจ้าของ ----
+    try:
+        _R188_BASE_READ = _r119_read_answer
+
+        def _r119_read_answer(t):
+            if _r188_owner_said(t):
+                return "rent"                    # ใช้ช่อง 'rent' ของ r119 = ยืนยันสลับไปสายที่ค้างยืนยัน (own)
+            return _R188_BASE_READ(t)
+        print("[R188] r119: คำตอบ 'เป็นเจ้าของห้อง/หาคนเช่า' = ยืนยันสายเจ้าของ")
+    except Exception as _e:
+        print("[R188 READ ERROR] " + str(_e))
+
+    # ---- (ง) ล็อกสายซื้อเพราะตอบไม่ชัด -> พูดชัดภายหลัง ถามยืนยันได้อีก 1 ครั้ง ----
+    try:
+        _R188_BASE_GATE = _r119_gate
+
+        def _r119_gate(kind, raw_hit):
+            try:
+                _said = _r188_owner_said(getattr(_R188_TL, "msg", ""))
+                if raw_hit and kind == "rent" and _said:
+                    return _R188_BASE_GATE(kind, False)   # "ให้หาลูกค้ามาเช่าห้อง" = เจ้าของ ไม่ใช่ผู้เช่า
+                if raw_hit and kind == "own" and _said:
+                    st = _r119_state()
+                    d = (st or {}).get("data") or {}
+                    if d.get("_r119_invest_ok") and not d.get("grade") and not d.get("_r188_reask"):
+                        d.pop("_r119_invest_ok", None)
+                        d["_r188_reask"] = True
+                        print("[R188] ลูกค้าบอกชัดว่าเป็นเจ้าของ/ให้หาผู้เช่า -> ปลดล็อกสายซื้อ ถามยืนยันอีกครั้ง")
+                    out = _R188_BASE_GATE(kind, raw_hit)
+                    if st and st.get("_r119_pending"):
+                        st["_r119_pending"] = "own"
+                    return out
+            except Exception as _e:
+                print("[R188 GATE ERROR] " + str(_e))
+            return _R188_BASE_GATE(kind, raw_hit)
+        print("[R188] r119: ล็อกสายซื้อแบบตอบไม่ชัด ปลดได้ 1 ครั้งเมื่อลูกค้าบอกชัดว่าเป็นเจ้าของ")
+    except Exception as _e:
+        print("[R188 GATE INSTALL ERROR] " + str(_e))
+
+    # ---- (ค) คำถามยืนยันสายเจ้าของ + (ฉ) ตอบรับพร้อมไลน์ @starcondo ----
+    try:
+        _R188_BASE_DECIDE = CalmBotEngine._decide
+
+        def _decide_r188(self, msg, user_id, state, bucket, is_new):
+            _R188_TL.msg = msg
+            _own0 = bool(state.get("owner"))
+            _wait0 = state.get("_r119_wait")
+            _reask0 = bool((state.get("data") or {}).get("_r188_reask"))
+            try:
+                bubbles, grade = _R188_BASE_DECIDE(self, msg, user_id, state, bucket, is_new)
+            finally:
+                _R188_TL.msg = ""
+            try:
+                if not isinstance(bubbles, list):
+                    bubbles = [bubbles] if bubbles else []
+                d = state.get("data") or {}
+                if state.get("_r119_wait") == "own" and _wait0 != "own":
+                    # เพิ่งเจอคำสายเจ้าของ -> ถามยืนยันอย่างเดียว ไม่ถามรายได้/ภาระพ่วง (ลูกค้างง)
+                    _q = (R188_OWN_REASK_Q if (d.get("_r188_reask") and not _reask0) else R188_OWN_CONFIRM_Q)
+                    bubbles = [b for b in bubbles if b != R119_CONFIRM_Q and not _r151_topic(b)
+                               and not _r97_is_question(b)]
+                    bubbles.append(_q)
+                elif state.get("owner") and not _own0:
+                    # เพิ่งสลับเป็นเจ้าของ -> ตัดคำถามสายซื้อที่ชั้นอื่นแปะมา (อายุ/รายได้/ภาระ)
+                    _keep = (_bl9.OWNER_ACK_RENT, _bl9.OWNER_ACK_SELL) + tuple(_bl9.OWNER_Q.values())
+                    bubbles = [b for b in bubbles if b in _keep]
+                    _aw = state.get("awaiting")
+                    if _aw not in _bl9.OWNER_FIELDS:
+                        state["awaiting"] = _aw = _bl9.OWNER_FIELDS[0]
+                    state.pop("awaiting_age", None)
+                    # ให้เบอร์มาในข้อความที่ยืนยันสายแล้ว -> เก็บเป็นช่องทางติดต่อเลย ไม่ขอซ้ำ
+                    if (_aw == _bl9.OWNER_FIELDS[0]
+                            and re.search(r"(?<!\d)0\d{1,2}[-\s]?\d{3}[-\s]?\d{3,4}(?!\d)", str(msg or ""))):
+                        d[_aw] = str(msg)[:80]
+                        state["data"] = d
+                        bubbles = [b for b in bubbles if b != _bl9.OWNER_Q[_aw]]
+                        state["awaiting"] = _aw = _bl9.OWNER_FIELDS[1]
+                        try:
+                            self._upsert_lead(state)
+                        except Exception:
+                            pass
+                    if _bl9.OWNER_Q[_aw] not in bubbles:
+                        bubbles.append(_bl9.OWNER_Q[_aw])
+                    print("[R188] สลับเป็นสายเจ้าของ -> ตอบรับ + ถามข้อมูลห้อง (ตัดคำถามสายซื้อ)")
+            except Exception as _e:
+                print("[R188 Q ERROR] " + str(_e))
+            return bubbles, grade
+
+        CalmBotEngine._decide = _decide_r188
+        _bl9.OWNER_ACK_RENT = R188_ACK_RENT
+        _bl9._FEMALE_EXACT[R188_ACK_RENT] = R188_ACK_RENT_F
+        _bl9._FEMALE_EXACT[R188_OWN_CONFIRM_Q] = R188_OWN_CONFIRM_Q_F
+        _bl9._FEMALE_EXACT[R188_OWN_REASK_Q] = R188_OWN_REASK_Q_F
+        print("[R188] ถามยืนยันสายเจ้าของแบบมีตัวเลือก 'หาผู้เช่า' · ตอบรับเจ้าของ + ไลน์ @starcondo")
+    except Exception as _e:
+        print("[R188 DECIDE ERROR] " + str(_e))
+
+
+def _r188_selftest(which):
+    """เล่นแชทจริงผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R188" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R188P"
+    sk = P + ":" + tag
+    try:
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            def say(m):
+                o = eng.process(m, tag, page_id=P)
+                return str(o[0] if isinstance(o, tuple) else o)
+            if which == "real_case":                     # 3 ธ.ค. เคสจริง
+                r1 = say("มีห้อง1นอน1น้ำ ที่ a space mega bangna 3 อยากปล่อยเช่า")
+                r2 = say("ไม่สิ ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า")
+                st = _lead_states.get(sk) or {}
+                return ("หาผู้เช่า" in r1 and "รายได้" not in r1 and st.get("owner") is True
+                        and "@starcondo" in r2 and "รายได้" not in r2 and "อายุ" not in r2)
+            if which == "late_owner":                    # สายซื้อถูกล็อกเพราะตอบไม่ชัด แล้วลูกค้าบอกชัดภายหลัง
+                say("สนใจคอนโดครับ")
+                st = _lead_states.get(sk) or {}
+                st.setdefault("asked", {})["income"] = 1
+                st.setdefault("data", {})["_r119_invest_ok"] = True
+                st.pop("_r119_wait", None)
+                r3 = say("แล้วมันเกี่ยวอะไรกับที่ผม จะให้ช่วยหาลูกค้ามาเช่าห้องครับ")
+                r4 = say("ใช่ครับ มีห้องแล้ว อยากหาผู้เช่า")
+                st = _lead_states.get(sk) or {}
+                return ("เข้าใจผิดเอง" in r3 and "รายได้" not in r3 and st.get("owner") is True
+                        and "@starcondo" in r4 and "อายุ" not in r4)
+            if which == "investor_kept":                 # ของเดิม: คนจะซื้อไว้ปล่อยเช่า ต้องอยู่สายลงทุน
+                say("สนใจคอนโดปล่อยเช่า")
+                st = _lead_states.get(sk) or {}
+                return not st.get("owner") and not st.get("_r119_wait")
+            if which == "owner_buy_more":                # มีห้องแล้วแต่อยากซื้อเพิ่ม = สายลงทุน
+                return (not _r188_owner_said("ผมเป็นเจ้าของห้องอยู่แล้ว อยากซื้อเพิ่มอีกห้อง")
+                        and _r188_owner_said("ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า"))
+            if which == "job_still":                     # ของเดิม r167: เจ้าของกิจการ = อาชีพ
+                return (_r167_job_only("เจ้าของกิจการครับ") is not None
+                        and _r167_job_only("ไม่สิ ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า") is None)
+            if which == "female":
+                return ("ค่ะ" in _bl9.to_female(R188_ACK_RENT) and "ครับ" not in _bl9.to_female(R188_ACK_RENT)
+                        and "ครับ" not in _bl9.to_female(R188_OWN_CONFIRM_Q))
+            return False
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R188 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RW1", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("real_case",), ("truthy", ""),
+         "3 ธ.ค. เคสจริง: 'ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า' -> ต้องเข้าสายเจ้าของ ไม่ถามรายได้"),
+        ("RW2", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("late_owner",), ("truthy", ""),
+         "4 ธ.ค.: ล็อกสายซื้อเพราะตอบไม่ชัด แล้วลูกค้าบอกชัด 'ให้หาลูกค้ามาเช่า' -> ถามยืนยันใหม่ได้"),
+        ("RW3", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("investor_kept",), ("truthy", ""),
+         "ของเดิม: 'สนใจคอนโดปล่อยเช่า' = นักลงทุน ห้ามหลุดไปสายเจ้าของ"),
+        ("RW4", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("owner_buy_more",), ("truthy", ""),
+         "มีห้องแล้วแต่อยากซื้อเพิ่ม = สายลงทุน (กติกา 17 ส.ค.)"),
+        ("RW5", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("job_still",), ("truthy", ""),
+         "ของเดิม r167: 'เจ้าของกิจการ' ยังเป็นอาชีพ"),
+        ("RW6", "เจ้าของฝากเช่า (r188)", "_r188_selftest", ("female",), ("truthy", ""),
+         "เพจเสียงหญิงต้องแก้คู่กัน"),
+    ])
+    print("[R188] ข้อสอบ 6 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R188 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
