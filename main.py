@@ -17900,6 +17900,143 @@ except Exception as _e:
     print("[R189 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r190 (5 ธ.ค. 69 · Growth Loop · W3 เฝ้า r188)
+# อาการจาก log จริง 4 ธ.ค. 19:12–19:23 UTC แชท 29643711… เพจ 100899675332209 (มาจากโฆษณา):
+#   ลูกค้าถามลงทุนคอนโดปล่อยเช่า -> "ซื้อเงินสด" -> บอทถามยืนยันสาย -> [R119] ยืนยันสายซื้อ (ตอบชัด)
+#   -> ลูกค้าถาม "อยากทราบรายละเอียด ถ้าซื้อคอนโดแล้วหาผู้เช่า…" -> [R188] อ่านคำ "หาผู้เช่า" ว่าเป็นเจ้าของ
+#   -> ปลดล็อกสายซื้อ + ถาม "ขอโทษ เมื่อกี้เข้าใจผิดเอง ลูกค้ามีห้องอยู่แล้ว…ใช่ไหม" -> ลูกค้าเงียบหาย
+#   (W3 กติกา: นักลงทุนห้ามถูกดึงไปสายเจ้าของ · r188 ตั้งใจปลดล็อกเฉพาะ "ตอบไม่ชัด" ไม่ใช่ตอบชัดว่าซื้อ)
+# แก้ (ชั้นนอก ไม่แตะถ้อยคำ/เกรด/กฎแจก/ชีต):
+#   ก) ประโยคสมมติการซื้อ "ถ้าซื้อ/หากซื้อ/ถ้าลงทุน…" ไม่นับเป็นคำบอกว่าเป็นเจ้าของ
+#   ข) ลูกค้าเคยตอบยืนยันชัดว่าสายซื้อ -> r188 ไม่ปลดล็อก (ปลดได้เฉพาะล็อกเพราะตอบไม่ชัด ตามเจตนา r188)
+# ปิด: R190_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ fcc775f (r189)
+# ======================================================================
+_R190_OFF = os.environ.get("R190_OFF", "") == "1"
+_R190_IF_BUY = ("ถ้าซื้อ", "หากซื้อ", "ถ้าจะซื้อ", "ถ้าเราซื้อ", "ถ้าผมซื้อ", "ถ้าหนูซื้อ", "ถ้าลงทุน",
+                "หากลงทุน", "ถ้าจะลงทุน", "ซื้อเงินสด")
+
+if not _R190_OFF:
+    try:
+        _R190_BASE_SAID = _r188_owner_said
+
+        def _r188_owner_said(msg):
+            try:
+                t = str(msg or "").replace(" ", "")
+                if any(w in t for w in _R190_IF_BUY):
+                    return False               # สมมติว่าจะซื้อ = ยังไม่มีห้อง = สายลงทุน
+            except Exception as _e:
+                print("[R190 SAID ERROR] " + str(_e))
+            return _R190_BASE_SAID(msg)
+        print("[R190] 'ถ้าซื้อ…แล้วหาผู้เช่า' ไม่นับเป็นเจ้าของห้อง")
+    except Exception as _e:
+        print("[R190 SAID INSTALL ERROR] " + str(_e))
+
+    try:
+        _R190_BASE_READ = _r119_read_answer
+
+        def _r119_read_answer(t):
+            out = _R190_BASE_READ(t)
+            try:
+                if out == "buy":
+                    st = _r119_state()
+                    if isinstance(st, dict) and st:
+                        st.setdefault("data", {})["_r190_buy_explicit"] = True
+            except Exception as _e:
+                print("[R190 READ ERROR] " + str(_e))
+            return out
+
+        _R190_BASE_GATE = _r119_gate
+
+        def _r119_gate(kind, raw_hit):
+            try:
+                if raw_hit and kind == "own":
+                    d = (_r119_state() or {}).get("data") or {}
+                    if d.get("_r190_buy_explicit") and d.get("_r119_invest_ok"):
+                        print("[R190] ลูกค้ายืนยันสายซื้อชัดแล้ว -> ไม่ปลดล็อกไปสายเจ้าของ")
+                        return False
+            except Exception as _e:
+                print("[R190 GATE ERROR] " + str(_e))
+            return _R190_BASE_GATE(kind, raw_hit)
+        print("[R190] ยืนยันสายซื้อชัดแล้ว r188 ไม่ปลดล็อกซ้ำ")
+    except Exception as _e:
+        print("[R190 INSTALL ERROR] " + str(_e))
+
+
+def _r190_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R190" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R190P"
+    sk = P + ":" + tag
+    try:
+        if which == "said":
+            return (not _r188_owner_said("อยากทราบรายละเอียด ถ้าซื้อคอนโดแล้วหาผู้เช่าให้ด้วยไหม")
+                    and _r188_owner_said("ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า")
+                    and _r188_owner_said("ซื้อห้องไว้แล้ว อยากหาคนเช่าครับ"))
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            def say(m):
+                o = eng.process(m, tag, page_id=P)
+                return str(o[0] if isinstance(o, tuple) else o)
+            if which == "real_case":                   # 4 ธ.ค. เล่นซ้ำข้อความจริงตามลำดับ
+                for t in ("มีข้อกำหนดหรือเงื่อนไขในการลงทุนคอนโดปล่อยเช่าไหม", "ถ้าซื้อเงินสด",
+                          "ห้องที่มีที่จอดรถ ไม่ชอบแย่งที่จอดรถ", "มีที่ไหนแนะนำบ้าง",
+                          "มีห้องที่พร้อมปล่อยเช่าทันทีไหม", "อยากซื้อไว้อยู่เองได้ แต่ช่วงแรกอาจปล่อยเช่า",
+                          "ซื้อเงินสด"):
+                    say(t)
+                r = say("อยากทราบรายละเอียด ถ้าซื้อคอนโดแล้วหาผู้เช่าให้ด้วยไหม")
+                st = _lead_states.get(sk) or {}
+                d = st.get("data") or {}
+                return ("เข้าใจผิดเอง" not in r and st.get("_r119_wait") != "own" and not st.get("owner")
+                        and bool(d.get("_r119_invest_ok")) and not d.get("_r188_reask"))
+            if which == "explicit":
+                say("สนใจคอนโดปล่อยเช่าครับ")
+                st = _lead_states.get(sk) or {}
+                st.setdefault("asked", {})["income"] = 1
+                st["_r119_wait"] = "own"
+                say("อยากซื้อครับ")                    # ตอบยืนยันชัดว่าสายซื้อ
+                st = _lead_states.get(sk) or {}
+                d = st.get("data") or {}
+                if not d.get("_r119_invest_ok"):
+                    return False
+                r = say("มีห้องแล้ว อยากหาผู้เช่าครับ")
+                st = _lead_states.get(sk) or {}
+                d = st.get("data") or {}
+                return ("เข้าใจผิดเอง" not in r and not st.get("owner") and bool(d.get("_r119_invest_ok"))
+                        and not d.get("_r188_reask"))
+            return False
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R190 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RY1", "นักลงทุนไม่หลุดสายเจ้าของ (r190)", "_r190_selftest", ("real_case",), ("truthy", ""),
+         "4 ธ.ค. เคสจริง: ยืนยันสายซื้อแล้ว ถาม 'ถ้าซื้อคอนโดแล้วหาผู้เช่า' -> ห้ามถาม 'เข้าใจผิดเอง มีห้องอยู่แล้วใช่ไหม'"),
+        ("RY2", "นักลงทุนไม่หลุดสายเจ้าของ (r190)", "_r190_selftest", ("said",), ("truthy", ""),
+         "'ถ้าซื้อ…หาผู้เช่า' ไม่ใช่เจ้าของ · 'เป็นเจ้าของห้อง/ซื้อห้องไว้แล้ว อยากหาคนเช่า' ยังเป็นเจ้าของ"),
+        ("RY3", "นักลงทุนไม่หลุดสายเจ้าของ (r190)", "_r190_selftest", ("explicit",), ("truthy", ""),
+         "ตอบชัด 'อยากซื้อ' แล้ว -> r188 ไม่ปลดล็อก (ปลดได้เฉพาะล็อกเพราะตอบไม่ชัด · RW2 ยังต้องผ่าน)"),
+    ])
+    print("[R190] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R190 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
