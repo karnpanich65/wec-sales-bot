@@ -17775,6 +17775,131 @@ except Exception as _e:
     print("[R188 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r189 (5 ธ.ค. 69 · Gift ส่งแชท IG "ตลกๆ ภาษาไม่ธรรมชาติ")
+# เคสจริง: บอทถาม "ทำงานประจำไหมครับ รายได้..." -> ลูกค้า "ทำค่ะ" -> บอท "ขอโทษที่ถามซ้ำนะครับ ..." (ไม่ได้ถามซ้ำ ลูกค้าตอบแล้ว)
+#   -> ... ลูกค้า "ไม่มีเลยค่ะ" (ไม่มีผู้กู้ร่วม) -> บอท "ขอบคุณที่เล่าให้ฟังนะครับ ตามเกณฑ์ธนาคาร..." (ลูกค้าไม่ได้เล่าอะไร
+#   + พูดเรื่องผู้กู้ร่วมซ้ำกับบับเบิลก่อนหน้า)
+# แก้ (ถ้อยคำ — Gift ทักเอง):
+#   ก) ตอบ "ทำ/ใช่/ประจำ" ต่อคำถาม "ทำงานประจำไหม" = รับทราบว่างานประจำ แล้วถามเงินเดือนแบบ r167 (ไม่ขอโทษถามซ้ำ)
+#      ตอบ "ไม่ได้ทำ/ไม่ใช่" = อาชีพอิสระ ถามรายได้/กำไรแบบ r167
+#   ข) ปิดเคสไม่มีผู้กู้ร่วม = สั้น เป็นกันเอง ไม่ทวนเกณฑ์ซ้ำ เปิดประตูไว้เหมือนเดิม
+# ปิด: R189_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 748d7d1 (r188)
+# ======================================================================
+_R189_OFF = os.environ.get("R189_OFF", "") == "1"
+_R189_YES = ("ทำ", "ทำงาน", "ใช่", "ประจำ", "ทำประจำ", "ใช่ประจำ", "ทำอยู่", "ทำงานอยู่", "ทำงานค่ะ", "ทำงานครับ")
+_R189_NO = ("ไม่ได้ทำ", "ไม่ทำ", "ไม่ใช่", "ไม่ได้ประจำ", "ไม่ประจำ", "ไม่ได้ทำงาน")
+R189_NO_COB_CLOSE = ("ได้ครับ ไม่เป็นไรครับ ถ้าวันไหนมีคนกู้ร่วมได้ เช่น แฟน พ่อแม่ หรือพี่น้อง "
+                     "ทักกลับมาได้เลยนะครับ เดี๋ยวช่วยคำนวณให้ใหม่ครับ")
+R189_NO_COB_CLOSE_F = ("ได้ค่ะ ไม่เป็นไรนะคะ ถ้าวันไหนมีคนกู้ร่วมได้ เช่น แฟน พ่อแม่ หรือพี่น้อง "
+                       "ทักกลับมาได้เลยนะคะ เดี๋ยวช่วยคำนวณให้ใหม่ค่ะ")
+R189_NO_COB_MSG = "ได้ครับ ไม่เป็นไรครับ ตอนนี้ถ้ายื่นคนเดียว ธนาคารมักขอผู้กู้ร่วมเพิ่มครับ"
+R189_NO_COB_MSG_F = "ได้ค่ะ ไม่เป็นไรนะคะ ตอนนี้ถ้ายื่นคนเดียว ธนาคารมักขอผู้กู้ร่วมเพิ่มค่ะ"
+
+
+def _r189_bare(msg):
+    t = re.sub(r"\s+", "", str(msg or ""))
+    for tail in ("ครับผม", "ครับ", "คับ", "ค่ะ", "คะ", "ค่า", "จ้า", "จ้ะ", "นะ", "!", "."):
+        while t.endswith(tail):
+            t = t[:-len(tail)]
+    return t
+
+
+if not _R189_OFF:
+    try:
+        _R189_BASE_JOB = _r167_job_only
+
+        def _r167_job_only(msg):
+            out = _R189_BASE_JOB(msg)
+            if out:
+                return out
+            try:
+                b = _r189_bare(msg)
+                if b in _R189_NO:
+                    return "self", "ไม่ได้ทำงานประจำ"
+                if b in _R189_YES:
+                    return "salary", "งานประจำ"
+            except Exception as _e:
+                print("[R189 JOB ERROR] " + str(_e))
+            return None
+        print("[R189] ตอบ 'ทำค่ะ/ใช่' ต่อคำถามทำงานประจำไหม = งานประจำ แล้วถามเงินเดือน (ไม่ขอโทษถามซ้ำ)")
+    except Exception as _e:
+        print("[R189 JOB INSTALL ERROR] " + str(_e))
+    try:
+        _bl9.NO_COBORROWER_CLOSE = R189_NO_COB_CLOSE
+        _bl9.NO_COBORROWER_MSG = R189_NO_COB_MSG
+        _bl9._FEMALE_EXACT[R189_NO_COB_CLOSE] = R189_NO_COB_CLOSE_F
+        _bl9._FEMALE_EXACT[R189_NO_COB_MSG] = R189_NO_COB_MSG_F
+        print("[R189] ปิดเคสไม่มีผู้กู้ร่วม: สั้น เป็นกันเอง ไม่ทวนเกณฑ์ซ้ำ")
+    except Exception as _e:
+        print("[R189 CLOSE ERROR] " + str(_e))
+
+
+def _r189_selftest(which):
+    tag = "__R189" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R189P"
+    sk = P + ":" + tag
+    try:
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            def say(m):
+                o = eng.process(m, tag, page_id=P)
+                return str(o[0] if isinstance(o, tuple) else o)
+            if which == "yes_salary":                     # 5 ธ.ค. เคสจริง IG
+                say("สนใจคอนโดปล่อยเช่า")
+                r = say("ทำค่ะ")
+                return "ขอโทษที่ถามซ้ำ" not in r and "เงินเดือน" in r
+            if which == "no_cob_close":
+                say("สนใจคอนโดปล่อยเช่า")
+                say("ทำค่ะ")
+                r0 = say("20000 ค่ะ")
+                r = say("ไม่มีเลยค่ะ")
+                if "กู้ร่วม" not in r0:
+                    return False
+                return "ขอบคุณที่เล่าให้ฟัง" not in r and "ทักกลับมาได้เลย" in r
+            if which == "job_old_kept":                   # ของเดิม r167/r188
+                return (_r167_job_only("เจ้าของกิจการครับ")[0] == "self"
+                        and _r167_job_only("พนักงานบริษัทค่ะ")[0] == "salary"
+                        and _r167_job_only("ไม่ได้ทำค่ะ")[0] == "self"
+                        and _r167_job_only("ทำค่ะ 35000") is None
+                        and _r167_job_only("ผมเป็นเจ้าของห้องเอง อยากหาคนเช่า") is None)
+            if which == "female":
+                return ("ครับ" not in _bl9.to_female(R189_NO_COB_CLOSE)
+                        and "ครับ" not in _bl9.to_female(R189_NO_COB_MSG))
+            return False
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R189 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RX1", "ภาษาธรรมชาติ (r189)", "_r189_selftest", ("yes_salary",), ("truthy", ""),
+         "5 ธ.ค. IG: 'ทำค่ะ' -> ห้ามตอบ 'ขอโทษที่ถามซ้ำ' ต้องถามเงินเดือนต่อ"),
+        ("RX2", "ภาษาธรรมชาติ (r189)", "_r189_selftest", ("no_cob_close",), ("truthy", ""),
+         "5 ธ.ค. IG: 'ไม่มีเลยค่ะ' -> ห้าม 'ขอบคุณที่เล่าให้ฟัง' · ยังเปิดประตูให้ทักกลับ"),
+        ("RX3", "ภาษาธรรมชาติ (r189)", "_r189_selftest", ("job_old_kept",), ("truthy", ""),
+         "ของเดิม: อาชีพ/ตัวเลข/เจ้าของห้อง อ่านเหมือนเดิม"),
+        ("RX4", "ภาษาธรรมชาติ (r189)", "_r189_selftest", ("female",), ("truthy", ""),
+         "เสียงหญิงคู่กัน"),
+    ])
+    print("[R189] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R189 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
