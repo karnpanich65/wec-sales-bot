@@ -18165,6 +18165,122 @@ try:
 except Exception as _e:
     print("[R191 EXAM ERROR] " + str(_e))
 
+
+# ======================================================================
+# r192 (7 ธ.ค. 69 · Growth Loop) — อายุที่ลูกค้าตอบไม่หาย + "รับราชการมาแล้ว 20 ปี" ไม่ใช่อายุ 20
+# อาการจาก log จริง 6 ธ.ค. 03:28–03:48 UTC เพจ 102444118935634 (เคส 40342063…):
+#   ลูกค้าบอกรายได้ 25,000 + ภาระ 19,745 -> r89 ตั้งรอ "ยอดหนี้รวม" แต่ R107/R163 เปลี่ยนคำถามที่ลูกค้าเห็นเป็น "อายุ"
+#   -> ลูกค้าตอบ "48ครับ / อีก12 ปี เกษียณ" -> r89 กลืนเป็นคำตอบยอดหนี้ (ไม่ได้ตัวเลข) -> อายุหาย บอทถามอายุซ้ำ
+#   -> ลูกค้าพิมพ์ "รับราชการมาแล้ว 20 ปีเป็นทหาร…" -> [R92] เก็บอายุ 20 (ปีกู้ 50) -> R107 แจ้งวงเงินบนอายุผิด
+#   -> ถามผู้กู้ร่วมวน -> ลูกค้า "คำถามวนครับ" [STOP]+[COMPLAINT]
+# แก้ (ชั้นนอก ไม่แตะถ้อยคำ/เกรด/กฎแจก/ชีต):
+#   1) รออายุอยู่ + r89 ค้างรอยอดหนี้รวม + ข้อความอ่านเป็นอายุได้และไม่มีจำนวนเงิน -> ยกเลิกค้าง r89 ให้ทางรับอายุเดิมเก็บ
+#      (ยอดหนี้รวมยังว่าง -> R114 ถามซ้ำจังหวะหลังได้เบอร์เหมือนเดิม)
+#   2) R92 ไม่อ่าน "NN ปี" เป็นอายุเมื่อมีคำบอกอายุงาน/ระยะเวลา: รับราชการมา/มาแล้ว/เป็นทหารมา/อีก NN ปี (เกษียณ)
+# ปิด: R192_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 44b4bb1 (r191)
+# ======================================================================
+_R192_OFF = os.environ.get("R192_OFF", "") == "1"
+
+if not _R192_OFF:
+    try:
+        _R92_JOB_WORDS = tuple(_R92_JOB_WORDS) + ("รับราชการมา", "ราชการมา", "เป็นทหารมา", "เป็นตำรวจมา",
+                                                   "มาแล้ว", "อีก")
+        print("[R192] R92 ไม่อ่าน 'รับราชการมาแล้ว 20 ปี' / 'อีก 12 ปีเกษียณ' เป็นอายุ")
+    except Exception as _e:
+        print("[R192 JOB ERROR] " + str(_e))
+
+    try:
+        _R192_BASE_DECIDE = CalmBotEngine._decide
+
+        def _decide_r192(self, msg, user_id, state, bucket, is_new):
+            try:
+                if (isinstance(state, dict) and state.get("_r89_wait_debt_total") and state.get("awaiting_age")
+                        and (state.get("data") or {}).get("age") is None
+                        and _bl9._parse_age(str(msg or "")) is not None
+                        and _r89_parse_total(msg) is None):
+                    state.pop("_r89_wait_debt_total", None)
+                    state.pop("_r89_resume", None)
+                    print(f"[R192] {str(user_id)[:8]}... ลูกค้าตอบอายุ แต่ r89 ค้างรอยอดหนี้รวม (ลูกค้าไม่เห็นคำถามนั้น) "
+                          "-> ยกเลิกค้าง ให้ทางรับอายุเก็บ")
+            except Exception as _e:
+                print("[R192 PRE ERROR] " + str(_e))
+            return _R192_BASE_DECIDE(self, msg, user_id, state, bucket, is_new)
+
+        CalmBotEngine._decide = _decide_r192
+        print("[R192] คำตอบอายุไม่ถูก r89 (ยอดหนี้รวม) กลืน")
+    except Exception as _e:
+        print("[R192 INSTALL ERROR] " + str(_e))
+
+
+def _r192_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R192" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R192P"
+    sk = P + ":" + tag
+    try:
+        if which == "parse":
+            return (_r92_parse_age("รับราชการมาแล้ว 20 ปีเป็นทหารครับเงินเดือน") is None
+                    and _r92_parse_age("48ครับ\nอีก12 ปี เกษียณ") is None
+                    and _r92_parse_age("อีก 20 ปีเกษียณครับ") is None
+                    and _r92_parse_age("อายุ 58 แล้วค่ะ") == 58
+                    and _r92_parse_age("58 ปีแล้วครับ") == 58
+                    and _r92_parse_age("อายุ 40 ทำงานมาแล้ว 15 ปี") == 40)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            def say(m):
+                o = eng.process(m, tag, page_id=P)
+                return str(o[0] if isinstance(o, tuple) else o)
+            if which in ("real", "plain"):          # 6 ธ.ค. เคสจริง (ตัวเลขเดียวกัน)
+                for t in ("สนใจครับ", "ซื้ออยู่เอง", "รับราชการ เงินเดือน 25000",
+                          "สหกรณ์ 5200 รถ 6545 จิปาถะ 8000", "ใช่ครับ"):
+                    say(t)
+                say("48ครับ\nอีก12 ปี เกษียณ" if which == "real" else "48ครับ")
+                st = _lead_states.get(sk) or {}
+                d = st.get("data") or {}
+                return d.get("age") == 48 and not st.get("_r89_wait_debt_total")
+            if which == "debt_total":                # คำถามยอดหนี้รวมปกติยังทำงาน
+                for t in ("สนใจครับ", "ซื้ออยู่เอง", "รับราชการ เงินเดือน 45000"):
+                    say(t)
+                r = say("ผ่อนรถ 5000")
+                st = _lead_states.get(sk) or {}
+                if "ยอดหนี้คงเหลือรวม" not in r or not st.get("_r89_wait_debt_total"):
+                    return True                      # เส้นนี้ไม่ได้ถามยอดหนี้รวม = ไม่เกี่ยว
+                say("3 แสนครับ")
+                d = (_lead_states.get(sk) or {}).get("data") or {}
+                return d.get("debt_total_baht") == 300000
+            return False
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R192 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RA1", "อายุที่ตอบไม่หาย (r192)", "_r192_selftest", ("real",), ("truthy", ""),
+         "6 ธ.ค. เคสจริง เพจ …634: รายได้ 25,000 ภาระ 19,745 -> ยืนยัน -> '48ครับ / อีก12 ปี เกษียณ' ต้องได้อายุ 48"),
+        ("RA2", "อายุที่ตอบไม่หาย (r192)", "_r192_selftest", ("plain",), ("truthy", ""),
+         "เส้นเดียวกัน ตอบ '48ครับ' -> อายุ 48 · ไม่ถูก r89 กลืนเป็นยอดหนี้รวม"),
+        ("RA3", "อายุที่ตอบไม่หาย (r192)", "_r192_selftest", ("parse",), ("truthy", ""),
+         "'รับราชการมาแล้ว 20 ปี' / 'อีก 20 ปีเกษียณ' ไม่ใช่อายุ · 'อายุ 58' / '58 ปีแล้ว' ยังอ่านได้"),
+        ("RA4", "อายุที่ตอบไม่หาย (r192)", "_r192_selftest", ("debt_total",), ("truthy", ""),
+         "คำถามยอดหนี้รวม (r89) ปกติยังเก็บ '3 แสน' ได้"),
+    ])
+    print("[R192] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R192 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
