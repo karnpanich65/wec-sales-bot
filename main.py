@@ -18281,6 +18281,134 @@ try:
 except Exception as _e:
     print("[R192 EXAM ERROR] " + str(_e))
 
+# ======================================================================
+# r193 · 8 ธ.ค. 2569 (Growth Loop)
+# อาการจาก log จริง 7 ธ.ค.:
+#   (1) [R114] "ได้ยอดหนี้รวม 30,000,000 — เขียนกลับแถวเดิมแล้ว" เคส 27239573… (ลูกค้าต่างชาติ ไม่มีหนี้)
+#       ข้อความ 'Thai wife + 2 Thai kids (my name is on t…' -> _r89_parse_total อ่าน "30 m…" เป็น 30 ล้าน
+#       สาเหตุ: หน่วย k/m จับตัวอักษรแรกของคำอังกฤษ (months/my/more) · '46 my income' = 46 ล้าน
+#   (2) ลูกค้าพิมพ์ยอดหนี้รวมเองชัดๆ แต่ไม่ถูกเก็บ (ไม่ได้อยู่ในจังหวะคำถาม r89/r114):
+#       29814130… 'หนี้รวม สินเชื่อบุคคล ไม่รวมบ้าน 899,000' -> ไม่เก็บ แล้ว R114 ถามยอดหนี้รวมซ้ำหลังได้เบอร์
+#       29224048… 'ผ่อนรถกับผ่อนบัตร หนี้รวมๆ 9 แสน ครับ' -> ไม่เก็บ
+# แก้ (ชั้นนอก ไม่แตะถ้อยคำ/เกรด/กฎแจก/ชีต):
+#   1) หน่วย k/m นับเฉพาะเมื่อไม่มีตัวอักษร/ตัวเลขต่อท้าย ('1.5m' '500k' ได้ · '30 months' '46 my' ไม่ได้)
+#   2) ข้อความมีคำ หนี้รวม/ยอดหนี้รวม/หนี้ทั้งหมด/หนี้คงเหลือ + ยอดเงิน + ไม่มีคำว่า "เดือน"
+#      และยังไม่รู้ยอดหนี้รวม และไม่ได้อยู่ในจังหวะคำถาม r89/r114/r116 -> เก็บ debt_total_baht + สัญญาณ
+#      (r89/r114 เห็นว่ามีค่าแล้ว = ไม่ถามซ้ำ) · ไม่ตัดเทิร์น ไหลต่อทางเดิมทั้งหมด
+# ปิด: R193_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 86e408d (r192)
+# ======================================================================
+_R193_OFF = os.environ.get("R193_OFF", "") == "1"
+_R193_TOTAL_WORDS = ("ยอดหนี้รวม", "หนี้รวม", "หนี้ทั้งหมด", "หนี้คงเหลือ", "ยอดหนี้คงเหลือ", "รวมหนี้")
+
+if not _R193_OFF:
+    try:
+        _R193_BASE_PARSE_TOTAL = _r89_parse_total
+
+        def _r89_parse_total(msg):
+            try:
+                s = str(msg or "")
+                # หน่วย k/m ที่มีตัวอักษรต่อท้าย = คำอังกฤษ (months/my/more/kids) ไม่ใช่หน่วยเงิน -> ตัดหน่วยทิ้ง
+                s2 = re.sub(r"([0-9])(\s*)([kKmM])(?=[A-Za-z0-9²])", r"\1\2 ", s)
+                return _R193_BASE_PARSE_TOTAL(s2)
+            except Exception as _e:
+                print("[R193 PARSE ERROR] " + str(_e))
+                return _R193_BASE_PARSE_TOTAL(msg)
+
+        print("[R193] ยอดหนี้รวม: 'k/m' ต้องเป็นหน่วยเดี่ยว ('30 months' ไม่ใช่ 30 ล้าน)")
+    except Exception as _e:
+        print("[R193 PARSE INSTALL ERROR] " + str(_e))
+
+    try:
+        _R193_BASE_DECIDE = CalmBotEngine._decide
+
+        def _decide_r193(self, msg, user_id, state, bucket, is_new):
+            try:
+                m = str(msg or "")
+                if (isinstance(state, dict)
+                        and any(w in m.replace(" ", "") for w in _R193_TOTAL_WORDS)
+                        and "เดือน" not in m
+                        and not state.get("_r89_wait_debt_total")
+                        and not state.get("_r114_wait")
+                        and not state.get("_r116_step")):
+                    data = state.setdefault("data", {})
+                    if not data.get("debt_total_baht"):
+                        _amt = _r89_parse_total(m)
+                        if _amt is not None:
+                            data["debt_total_baht"] = int(_amt)
+                            try:
+                                self._add_signal(state, f"ยอดหนี้คงเหลือรวม {int(_amt):,} บาท (ลูกค้าพิมพ์เอง)")
+                            except Exception:
+                                pass
+                            print(f"[R193] {str(user_id)[:8]}... ลูกค้าพิมพ์ยอดหนี้รวมเอง -> เก็บ {int(_amt):,} (ไม่ถามซ้ำ)")
+            except Exception as _e:
+                print("[R193 PRE ERROR] " + str(_e))
+            return _R193_BASE_DECIDE(self, msg, user_id, state, bucket, is_new)
+
+        CalmBotEngine._decide = _decide_r193
+        print("[R193] ลูกค้าพิมพ์ 'หนี้รวม …' เอง -> เก็บยอดหนี้รวม ไม่ถามซ้ำ")
+    except Exception as _e:
+        print("[R193 INSTALL ERROR] " + str(_e))
+
+
+def _r193_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R193" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R193P"
+    sk = P + ":" + tag
+    try:
+        if which == "parse":
+            return (_r89_parse_total("Thai wife + 2 Thai kids (my name is on the condo 30 months)") is None
+                    and _r89_parse_total("I'm 46 my income 120k") == 120000
+                    and _r89_parse_total("1.5m") == 1500000
+                    and _r89_parse_total("500k") == 500000
+                    and _r89_parse_total("3 แสนครับ") == 300000
+                    and _r89_parse_total("หนี้รวม สินเชื่อบุคคล ไม่รวมบ้าน 899,000") == 899000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            def say(m):
+                o = eng.process(m, tag, page_id=P)
+                return str(o[0] if isinstance(o, tuple) else o)
+            for t in ("สนใจครับ", "ซื้ออยู่เอง", "รับราชการ เงินเดือน 62000"):
+                say(t)
+            if which == "real":                      # 7 ธ.ค. เคสจริง เพจ …209
+                say("ผ่อนรถกับผ่อนบัตร หนี้รวมๆ 9 แสน ครับ")
+                d = (_lead_states.get(sk) or {}).get("data") or {}
+                return d.get("debt_total_baht") == 900000
+            if which == "monthly":                   # 'หนี้รวมเดือนละ' = ยอดผ่อน ไม่ใช่ยอดหนี้รวม
+                say("หนี้รวมผ่อนเดือนละ 15000 ครับ")
+                d = (_lead_states.get(sk) or {}).get("data") or {}
+                return not d.get("debt_total_baht")
+            return False
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R193 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RB1", "ยอดหนี้รวมไม่เพี้ยน (r193)", "_r193_selftest", ("parse",), ("truthy", ""),
+         "7 ธ.ค. เคสจริง เพจ …091: 'Thai wife + 2 Thai kids … 30 months' เคยเป็นยอดหนี้รวม 30 ล้าน · '1.5m' '500k' '3 แสน' ยังอ่านได้"),
+        ("RB2", "ยอดหนี้รวมไม่เพี้ยน (r193)", "_r193_selftest", ("real",), ("truthy", ""),
+         "7 ธ.ค. เคสจริง เพจ …209: 'ผ่อนรถกับผ่อนบัตร หนี้รวมๆ 9 แสน' ต้องเก็บยอดหนี้รวม 900,000"),
+        ("RB3", "ยอดหนี้รวมไม่เพี้ยน (r193)", "_r193_selftest", ("monthly",), ("truthy", ""),
+         "'หนี้รวมผ่อนเดือนละ 15000' = ยอดผ่อน ห้ามเก็บเป็นยอดหนี้รวม"),
+    ])
+    print("[R193] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R193 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
