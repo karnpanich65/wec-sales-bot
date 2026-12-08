@@ -18409,6 +18409,119 @@ try:
 except Exception as _e:
     print("[R193 EXAM ERROR] " + str(_e))
 
+# ======================================================================
+# r194 · 9 ธ.ค. 2569 (Growth Loop)
+# อาการจาก log จริง 8 ธ.ค. 06:33 UTC เพจ …634 เคส 30679892…:
+#   บอทถาม "เงินเดือนประมาณเท่าไหร่ บอกเป็นช่วงก็ได้ เช่น 3-4 หมื่น" -> ลูกค้าตอบ '18-24 หมื่นค่ะ'
+#   -> [R125 RANGE] อ่านเป็น 240,000 · income_range (180000, 240000) -> [R179 HIGH] ×3 (ไม่บอกวงเงิน)
+#   ลูกค้าเป็นพนักงานประจำ ผ่อนไม่เกิน 5,000 อายุ 32 = จริงคือ 18,000-24,000 (ลอกรูปแบบตัวอย่างของบอท)
+#   สาเหตุ: "NN-MM หมื่น" ที่ตัวเลข 2 หลักทั้งคู่ ถูกคูณหมื่นตรงๆ (คนไทยพูด 1.8-2.4 แสน ถ้าหมายถึงแสน)
+# แก้ (ชั้นนอก ไม่แตะถ้อยคำ/เกรด/กฎแจก/ชีต · กติกา 'ช่วง = เอาตัวสูง' เดิมไม่เปลี่ยน):
+#   ก่อนอ่านรายได้ (_parse_income / _income_range) ถ้าเจอ "NN-MM หมื่น" (10<=NN<=MM<=99)
+#   -> อ่านเป็น NN,000-MM,000 · '2-3 หมื่น' '1.8-2.4 หมื่น' '1-2 แสน' ไม่เปลี่ยน
+# ปิด: R194_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 268ceda (r193)
+# ======================================================================
+_R194_OFF = os.environ.get("R194_OFF", "") == "1"
+_R194_RX = re.compile(r"(?<![\d.])(\d{2})\s*(?:-|–|ถึง|~)\s*(\d{2})\s*หมื่น")
+
+
+def _r194_norm(msg):
+    try:
+        t = str(msg if msg is not None else "")
+        def _rep(mm):
+            lo, hi = int(mm.group(1)), int(mm.group(2))
+            if 10 <= lo <= hi <= 99:
+                return f"{lo * 1000}-{hi * 1000} "
+            return mm.group(0)
+        t2 = _R194_RX.sub(_rep, t)
+        return t2
+    except Exception as _e:
+        print("[R194 NORM ERROR] " + str(_e))
+        return msg
+
+
+if not _R194_OFF:
+    try:
+        _R194_BASE_PARSE = _bl9._parse_income
+        _R194_BASE_RANGE = _bl9._income_range
+
+        def _r194_parse_income(msg):
+            try:
+                m2 = _r194_norm(msg)
+                if m2 != msg:
+                    out = _R194_BASE_PARSE(m2)
+                    print(f"[R194] รายได้ '{str(msg)[:30]}' = หลักพัน ไม่ใช่หลักแสน -> {out}")
+                    return out
+            except Exception as _e:
+                print("[R194 PARSE ERROR] " + str(_e))
+            return _R194_BASE_PARSE(msg)
+
+        def _r194_income_range(msg):
+            try:
+                m2 = _r194_norm(msg)
+                if m2 != msg:
+                    return _R194_BASE_RANGE(m2)
+            except Exception as _e:
+                print("[R194 RANGE ERROR] " + str(_e))
+            return _R194_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r194_parse_income
+        _bl9._income_range = _r194_income_range
+        globals()["_parse_income"] = _r194_parse_income
+        globals()["_income_range"] = _r194_income_range
+        print("[R194] รายได้ 'NN-MM หมื่น' (2 หลักทั้งคู่) = NN,000-MM,000 ไม่ใช่หลักแสน")
+    except Exception as _e:
+        print("[R194 INSTALL ERROR] " + str(_e))
+
+
+def _r194_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R194" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R194P"
+    sk = P + ":" + tag
+    try:
+        if which == "parse":
+            return (_bl9._parse_income("18-24 หมื่นค่ะ") == 24000
+                    and _bl9._parse_income("2-3 หมื่น") == 30000
+                    and _bl9._parse_income("1.8-2.4 หมื่น") == 24000
+                    and _bl9._parse_income("1-2 แสน") == 200000
+                    and _bl9._parse_income("รายได้ 4 หมื่นห้า") == 45000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สนใจครับ", "ซื้ออยู่เอง", "ประจำค่ะ", "18-24 หมื่นค่ะ"):
+                o = eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            rg = d.get("income_range") or ()
+            n = _bl9._parse_income(str(d.get("income") or ""))
+            return n == 24000 and tuple(rg)[-1:] == (24000,)
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R194 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RC1", "รายได้ช่วง NN-MM หมื่น (r194)", "_r194_selftest", ("parse",), ("truthy", ""),
+         "8 ธ.ค. เคสจริง เพจ …634: '18-24 หมื่นค่ะ' เคยอ่านเป็น 240,000 · '2-3 หมื่น' '1.8-2.4 หมื่น' '1-2 แสน' ยังเหมือนเดิม"),
+        ("RC2", "รายได้ช่วง NN-MM หมื่น (r194)", "_r194_selftest", ("real",), ("truthy", ""),
+         "8 ธ.ค. เคสจริง: ตอบ 'ประจำค่ะ' -> '18-24 หมื่นค่ะ' ต้องได้รายได้ 24,000 + ช่วงจบที่ 24,000 (เดิม 180000-240000)"),
+    ])
+    print("[R194] ข้อสอบ 2 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R194 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
