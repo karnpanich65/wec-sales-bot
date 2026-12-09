@@ -18655,6 +18655,175 @@ except Exception as _e:
     print("[R195 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r196 · 10 ธ.ค. 2569 (Growth Loop) — รายได้พูดแบบไทย 'สองหมื่นห้า' / '2 หมื่น 5' / 'หมื่นแปดหมื่นเก้า' อ่านผิด
+# อาการจาก log จริง (ข้อความลูกค้าตอบคำถามรายได้):
+#   5 ธ.ค. 09:17 UTC 29360112… 'เงินเดือนสองหมื่นห้าครับ' -> อ่านได้ 20,000 (จริง 25,000 = ตรงเกณฑ์พอดี)
+#   8 ธ.ค. 05:24 UTC 29565632… 'หมื่นแปดหมื่นเก้าครับ'   -> อ่านได้ 80,000 (จริง 18,000–19,000)
+#   3 ธ.ค. 05:03 UTC 29405738… 'สองคนรวมกันสามหมื่นสามค่ะ' -> 30,000 (จริง 33,000)
+#   8 ธ.ค. (Growth Loop 9/12) 'เงินเดือน 2 หมื่น 5' -> 20,000 (จริง 25,000)
+#   สาเหตุ: ตัวอ่านเดิมหยิบแค่ "เลข+หมื่น" ตัวแรก · หลักพันที่พูดต่อท้าย (ห้า/5) หาย · 'หมื่นแปด' ถูกอ่านเป็น 'แปดหมื่น'
+# แก้ (ชั้นนอก ไม่แตะถ้อยคำ/เกรด/กฎแจก/ชีต · กติกา 'ช่วง = เอาตัวสูง' เดิม):
+#   ก่อน _parse_income / _income_range แปลงคำพูดเป็นตัวเลขก่อน:
+#     'หมื่นแปดหมื่นเก้า' -> 18000-19000 · 'สามหมื่นสี่หมื่น' -> 30000-40000
+#     'สองหมื่นห้า' / '2 หมื่น 5' / '3 หมื่น 2 พัน' -> 25000 / 25000 / 32000
+#   ไม่แปลงเมื่อหลักท้ายตามด้วย ปี/เดือน/คน/งวด/ร้อย/แสน/ล้าน/ตัวเลข ('2 หมื่น 5 ปี' เหมือนเดิม)
+# ปิด: R196_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ abd1303 (r195)
+# ======================================================================
+_R196_OFF = os.environ.get("R196_OFF", "") == "1"
+_R196_W = {"หนึ่ง": 1, "เอ็ด": 1, "สอง": 2, "สาม": 3, "สี่": 4, "ห้า": 5,
+           "หก": 6, "เจ็ด": 7, "แปด": 8, "เก้า": 9}
+_R196_D = r"(\d|หนึ่ง|เอ็ด|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)"
+_R196_H = r"(\d{1,2}|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า)"
+_R196_STOP = r"(?!\s*(?:\d|\.|ปี|เดือน|คน|งวด|ร้อย|แสน|ล้าน|หมื่น|วัน|ชั่วโมง|%))"
+# ก) 'หมื่นแปดหมื่นเก้า' (หมื่นนำหน้า ไม่มีเลขหน้า)
+_R196_RX_A = re.compile(r"(?<![\d๐-๙])(?<!หนึ่ง)(?<!สอง)(?<!สาม)(?<!สี่)(?<!ห้า)(?<!หก)(?<!เจ็ด)(?<!แปด)(?<!เก้า)"
+                        r"หมื่น\s*" + _R196_D + r"\s*(?:-|–|ถึง|~|/)?\s*หมื่น\s*" + _R196_D + _R196_STOP)
+# ข) 'สามหมื่นสี่หมื่น' (ช่วงหลักหมื่นพูดเป็นคำ)
+_R196_RX_C = re.compile(r"(?<![\d.\-–~])" + _R196_D + r"\s*หมื่น\s*(?:-|–|ถึง|~|/)?\s*" + _R196_D + r"\s*หมื่น")
+# ค) 'สองหมื่นห้า' / '2 หมื่น 5' / '3 หมื่น 2 พัน'
+_R196_RX_B = re.compile(r"(?<![\d.\-–~])" + _R196_H + r"\s*หมื่น\s*" + _R196_D + r"(\s*พัน)?" + _R196_STOP)
+_R196_LAST = {"m": None}
+
+
+def _r196_n(tok):
+    tok = str(tok)
+    return int(tok) if tok.isdigit() else _R196_W.get(tok, 0)
+
+
+def _r196_norm(msg):
+    try:
+        t = str(msg if msg is not None else "")
+        if "หมื่น" not in t:
+            return msg
+
+        def _a(mm):
+            lo, hi = _r196_n(mm.group(1)), _r196_n(mm.group(2))
+            if 1 <= lo <= 9 and 1 <= hi <= 9:
+                lo, hi = 10000 + lo * 1000, 10000 + hi * 1000
+                return f"{min(lo, hi)}-{max(lo, hi)} "
+            return mm.group(0)
+
+        def _c(mm):
+            lo, hi = _r196_n(mm.group(1)), _r196_n(mm.group(2))
+            if 1 <= lo < hi <= 9:
+                return f"{lo * 10000}-{hi * 10000} "
+            return mm.group(0)
+
+        def _b(mm):
+            h, d = _r196_n(mm.group(1)), _r196_n(mm.group(2))
+            if 1 <= h <= 99 and 1 <= d <= 9:
+                return f"{h * 10000 + d * 1000} "
+            return mm.group(0)
+
+        t2 = _R196_RX_A.sub(_a, t)
+        t2 = _R196_RX_C.sub(_c, t2)
+        t2 = _R196_RX_B.sub(_b, t2)
+        return t2 if t2 != t else msg
+    except Exception as _e:
+        print("[R196 NORM ERROR] " + str(_e)[:80])
+        return msg
+
+
+if not _R196_OFF:
+    try:
+        _R196_BASE_PARSE = _bl9._parse_income
+        _R196_BASE_RANGE = _bl9._income_range
+
+        def _r196_parse_income(msg):
+            try:
+                m2 = _r196_norm(msg)
+                if m2 is not msg and m2 != msg:
+                    out = _R196_BASE_PARSE(m2)
+                    if _R196_LAST["m"] != msg:          # log ครั้งเดียวต่อข้อความ (ตัวอ่านถูกเรียกหลายรอบต่อเทิร์น)
+                        _R196_LAST["m"] = msg
+                        print(f"[R196] รายได้พูดแบบไทย '{str(msg)[:30]}' -> {out}")
+                    return out
+            except Exception as _e:
+                print("[R196 PARSE ERROR] " + str(_e)[:80])
+            return _R196_BASE_PARSE(msg)
+
+        def _r196_income_range(msg):
+            try:
+                m2 = _r196_norm(msg)
+                if m2 is not msg and m2 != msg:
+                    return _R196_BASE_RANGE(m2)
+            except Exception as _e:
+                print("[R196 RANGE ERROR] " + str(_e)[:80])
+            return _R196_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r196_parse_income
+        _bl9._income_range = _r196_income_range
+        globals()["_parse_income"] = _r196_parse_income
+        globals()["_income_range"] = _r196_income_range
+        print("[R196] รายได้พูดแบบไทย ('สองหมื่นห้า' '2 หมื่น 5' 'หมื่นแปดหมื่นเก้า') อ่านครบหลักพัน")
+    except Exception as _e:
+        print("[R196 INSTALL ERROR] " + str(_e))
+
+
+def _r196_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R196" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R196P"
+    sk = P + ":" + tag
+    try:
+        pi = _bl9._parse_income
+        if which == "real":                    # ข้อความจริงจาก log 3–8 ธ.ค.
+            return (pi("เงินเดือนสองหมื่นห้าครับ") == 25000
+                    and pi("หมื่นแปดหมื่นเก้าครับ") == 19000
+                    and tuple(_bl9._income_range("หมื่นแปดหมื่นเก้าครับ") or ()) == (18000, 19000)
+                    and pi("สองคนรวมกันสามหมื่นสามค่ะ") == 33000
+                    and pi("เงินเดือน 2 หมื่น 5") == 25000)
+        if which == "forms":
+            return (pi("2หมื่น5ค่ะ") == 25000 and pi("3 หมื่น 2 พัน") == 32000
+                    and pi("สามหมื่นสี่หมื่น") == 40000 and pi("สองหมื่นห้าพันบาท") == 25000)
+        if which == "unchanged":               # ของเดิมต้องเหมือนเดิม
+            return (pi("2 หมื่น 5 ปี") == 20000 and pi("สามหมื่นกว่าครับ") == 30000
+                    and pi("หมื่นห้า") == 15000 and pi("18-24 หมื่นค่ะ") == 24000
+                    and pi("2-3 หมื่น") == 30000 and pi("รายได้ 4 หมื่นห้า") == 45000
+                    and pi("ก็เป็นช่วงก็หมื่นสองหมื่นครับ") == 20000 and pi("45000") == 45000
+                    and pi("5-6 หมื่นค่ะ") == 60000 and pi("ห้าหมื่นขึ้น") == 50000
+                    and pi("3หมื่นต้นครับ") == 30000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สนใจครับ", "ซื้ออยู่เอง", "ประจำครับ", "เงินเดือนสองหมื่นห้าครับ"):
+                eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return _bl9._parse_income(str(d.get("income") or "")) == 25000
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R196 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RE1", "รายได้พูดแบบไทย (r196)", "_r196_selftest", ("real",), ("truthy", ""),
+         "log จริง 3–8 ธ.ค.: 'สองหมื่นห้า' เคยได้ 20,000 · 'หมื่นแปดหมื่นเก้า' เคยได้ 80,000 · 'สามหมื่นสาม' เคยได้ 30,000"),
+        ("RE2", "รายได้พูดแบบไทย (r196)", "_r196_selftest", ("forms",), ("truthy", ""),
+         "'2หมื่น5' '3 หมื่น 2 พัน' 'สามหมื่นสี่หมื่น' (ช่วง = เอาตัวสูง)"),
+        ("RE3", "รายได้พูดแบบไทย (r196)", "_r196_selftest", ("unchanged",), ("truthy", ""),
+         "ของเดิมไม่เปลี่ยน: '2 หมื่น 5 ปี' 'สามหมื่นกว่า' 'หมื่นห้า' '18-24 หมื่น' 'ห้าหมื่นขึ้น'"),
+        ("RE4", "รายได้พูดแบบไทย (r196)", "_r196_selftest", ("engine",), ("truthy", ""),
+         "เล่นแชทผ่าน engine: ประจำ -> 'เงินเดือนสองหมื่นห้าครับ' ต้องเก็บรายได้ 25,000"),
+    ])
+    print("[R196] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R196 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
