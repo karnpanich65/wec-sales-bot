@@ -18522,6 +18522,139 @@ try:
 except Exception as _e:
     print("[R194 EXAM ERROR] " + str(_e))
 
+# ======================================================================
+# r195 (9 ธ.ค. 69 · Gift เคาะ "ก") — ลิงก์ขยะไม่เปลืองค่า AI / ไม่ลงชีต
+# อาการ (log 6 ธ.ค. 16:14/16:17 UTC): แชทใหม่ส่ง "https://temu.com/s/…" 2 ครั้ง -> บอทคุยตอบเหมือนลูกค้า (เรียก AI)
+# แก้ (ชั้นนอกสุด ครอบ process_event แบบ r173):
+#   ข้อความที่ "มีแต่ลิงก์" (ตัดลิงก์ออกแล้วเหลือตัวอักษร ≤ 3) + ลิงก์ไม่ใช่โดเมนที่อนุญาต
+#   + แชทยังไม่มีบริบท (ยังไม่เคยให้ข้อมูล/ยังไม่มีประวัติคุย) = เงียบ ไม่เรียก AI ไม่ลงชีต · log [R195 LINK SPAM]
+#   โดเมนที่อนุญาต (ตอบตามปกติ): facebook/fb/instagram/messenger/line/เว็บเรา (ลูกค้าแชร์โพสต์มาถาม)
+#   แชทที่คุยกันอยู่แล้ว = ผ่านตามเดิมเสมอ (ห้ามทิ้งลูกค้าจริง)
+# ปิด: R195_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ bdd1a22 (r194)
+# ======================================================================
+_R195_OFF = os.environ.get("R195_OFF", "") == "1"
+_R195_URL = re.compile(r"(https?://\S+|www\.\S+)", re.I)
+_R195_ALLOW = ("facebook.com", "fb.com", "fb.me", "fb.watch", "fbsbx.com", "instagram.com", "instagr.am",
+               "messenger.com", "m.me", "line.me", "lin.ee", "starcondominiums.com", "wealthestate",
+               "google.com/maps", "maps.app.goo.gl", "goo.gl/maps")
+_R195_CTX_KEYS = ("objective", "income", "income_baht", "debt", "debt_baht", "contact", "age", "grade")
+_R195_STATS = {"skipped": 0}
+
+
+def _r195_is_link_spam(text):
+    """True = มีแต่ลิงก์ และมีลิงก์ที่ไม่อยู่ในรายการอนุญาต"""
+    try:
+        t = str(text or "").strip()
+        urls = _R195_URL.findall(t)
+        if not urls:
+            return False
+        rest = _R195_URL.sub("", t)
+        if len(re.sub(r"[\s\W_]+", "", rest)) > 3:
+            return False                       # มีข้อความคนพิมพ์ปน = ลูกค้าถามจริง
+        for u in urls:
+            ul = u.lower()
+            if not any(a in ul for a in _R195_ALLOW):
+                return True
+        return False
+    except Exception:
+        return False
+
+
+def _r195_has_context(key, psid):
+    try:
+        st = _lead_states.get(key) or _lead_states.get(psid) or {}
+        d = st.get("data") or {}
+        if any(d.get(k) for k in _R195_CTX_KEYS):
+            return True
+        if st.get("owner") or st.get("renter") or st.get("handover") or st.get("bot_off"):
+            return True
+        conv = _conversations.get(psid) or []
+        return any((m or {}).get("role") == "assistant" for m in conv[-6:])
+    except Exception:
+        return True                            # ไม่แน่ใจ = ถือว่ามีบริบท (ห้ามทิ้งลูกค้าจริง)
+
+
+try:
+    _R195_BASE_PROCESS_EVENT = process_event
+
+    def process_event(event, platform="facebook", page_id=""):  # noqa: F811
+        if not _R195_OFF:
+            try:
+                ev = event or {}
+                m = ev.get("message") or {}
+                txt = m.get("text") if isinstance(m, dict) else None
+                if txt and not m.get("is_echo") and not ev.get("postback"):
+                    snd = str((ev.get("sender") or {}).get("id") or "")
+                    key = (str(page_id) + ":" + snd) if page_id else snd
+                    if snd and _r195_is_link_spam(txt) and not _r195_has_context(key, snd):
+                        _R195_STATS["skipped"] += 1
+                        _dom = re.sub(r"^https?://(www\.)?", "", _R195_URL.findall(txt)[0])[:25]
+                        print(f"[R195 LINK SPAM] {snd[:8]}… แชทใหม่ส่งลิงก์อย่างเดียว ({_dom}) — "
+                              "เงียบ ไม่เรียก AI ไม่ลงชีต")
+                        return None
+            except Exception as _e:
+                print("[R195 ERROR] " + str(_e)[:80])
+        return _R195_BASE_PROCESS_EVENT(event, platform, page_id)
+
+    print("[R195] ลิงก์ขยะจากแชทใหม่ (นอก FB/IG/LINE/เว็บเรา) = เงียบ ไม่เรียก AI ไม่ลงชีต")
+except Exception as _e:
+    print("[R195 INSTALL ERROR] " + str(_e))
+
+
+def _r195_selftest(which):
+    try:
+        if which == "temu":                                    # 6 ธ.ค. เคสจริง
+            return (_r195_is_link_spam("https://temu.com/s/u1cnKlCla21kPb")
+                    and _r195_is_link_spam(" https://temu.com/s/CdeAv45WwBtozgr "))
+        if which == "fb_share_ok":                             # ลูกค้าแชร์โพสต์มาถาม
+            return not (_r195_is_link_spam("https://www.facebook.com/share/r/1EJrSKF")
+                        or _r195_is_link_spam("https://www.instagram.com/p/abc/")
+                        or _r195_is_link_spam("https://cdn.fbsbx.com/v/t59.2708-21/9482"))
+        if which == "with_text_ok":                            # มีคำถามปน = ลูกค้าจริง
+            return not _r195_is_link_spam("ห้องนี้ยังว่างไหมครับ https://www.ddproperty.com/x123")
+        if which == "context_ok":                              # คุยอยู่แล้ว = ผ่าน
+            k = "R195P:__R195CTX__"
+            _lead_states[k] = {"data": {"income_baht": 30000}}
+            try:
+                return _r195_has_context(k, "__R195CTX__") and not _r195_has_context("R195P:__R195NEW__", "__R195NEW__")
+            finally:
+                _lead_states.pop(k, None)
+        if which == "event_skipped":                           # ผ่านทางเข้าจริง: ไม่ถึง bot.process
+            calls = []
+            real = bot.process
+            bot.process = lambda *a, **k: calls.append(1) or ("x", "-")
+            try:
+                uid = "__R195EV" + str(int(time.time() * 1000) % 10 ** 6) + "__"
+                process_event({"sender": {"id": uid},
+                               "message": {"mid": "__R195__" + uid, "text": "https://temu.com/s/abc"}},
+                              "facebook", "R195P")
+                return calls == []
+            finally:
+                bot.process = real
+        return False
+    except Exception as _e:
+        print("[R195 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("LS1", "ลิงก์ขยะ (r195)", "_r195_selftest", ("temu",), ("truthy", ""),
+         "6 ธ.ค.: แชทใหม่ส่งลิงก์ Temu -> นับเป็นลิงก์ขยะ"),
+        ("LS2", "ลิงก์ขยะ (r195)", "_r195_selftest", ("fb_share_ok",), ("truthy", ""),
+         "ลิงก์โพสต์ FB/IG/ไฟล์แนบ Messenger = ลูกค้าแชร์มาถาม ต้องตอบตามปกติ"),
+        ("LS3", "ลิงก์ขยะ (r195)", "_r195_selftest", ("with_text_ok",), ("truthy", ""),
+         "ลิงก์ + คำถาม = ลูกค้าจริง ต้องตอบ"),
+        ("LS4", "ลิงก์ขยะ (r195)", "_r195_selftest", ("context_ok",), ("truthy", ""),
+         "แชทที่ให้ข้อมูลแล้ว ส่งลิงก์อะไรก็ผ่านตามเดิม"),
+        ("LS5", "ลิงก์ขยะ (r195)", "_r195_selftest", ("event_skipped",), ("truthy", ""),
+         "ผ่านทางเข้าจริง: ลิงก์ขยะไม่ถึงตัวบอท (ไม่เรียก AI ไม่ลงชีต)"),
+    ])
+    print("[R195] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R195 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
