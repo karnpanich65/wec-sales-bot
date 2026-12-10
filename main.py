@@ -18824,6 +18824,109 @@ except Exception as _e:
     print("[R196 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r197 · 11 ธ.ค. 2569 (Growth Loop) — [HARVEST] เก็บ "ยอดผ่อน" จากเศษคำถามที่ไม่มีข้อมูลหนี้
+# อาการจาก log จริง:
+#   10 ธ.ค. 12:14 UTC เพจ …209 เคส 29592832… บอทรอยอดผ่อน -> ลูกค้าถามกลับ
+#   'ทางเพจการันตีว่ามีผู้เช่าถูกต้องไหมคะ' -> _answer_part ตัดได้ 'ทางเพจก' -> ช่อง debt ไม่มีตัวกรอง (คืน True เสมอ)
+#   -> [HARVEST] เก็บ debt = 'ทางเพจก' -> ช่องหนี้ในชีตเป็นคำมั่ว + R152 นับว่าถามครบ เลิกถามหนี้
+#   (ค้างจากรอบ 7–10 ธ.ค. 'HARVEST debt จากคำถาม' เช่น 'ถ้ามีภาระผ่อนอยู่')
+# แก้ (ชั้นนอก เฉพาะทาง HARVEST · ไม่แตะเส้นทางตอบปกติ/ถ้อยคำ/เกรด/กฎแจก/ชีต):
+#   ตอนรอ debt / co_debt ส่วนที่ตัดมาต้องมี "สัญญาณหนี้" อย่างน้อย 1 อย่าง
+#   (ตัวเลข · พัน/หมื่น/แสน/ล้าน · 'ไม่มี' · ผ่อน/หนี้/บัตร/รถ/บ้าน/กยศ/บูโร ฯลฯ)
+#   ไม่มี = ไม่เก็บ ปล่อยไปตอบคำถามลูกค้าตามปกติ แล้วค่อยถามหนี้รอบถัดไป · log [R197 HARVEST SKIP]
+# ปิด: R197_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ d6e8d7f (r196)
+# ======================================================================
+_R197_OFF = os.environ.get("R197_OFF", "") == "1"
+_R197_DEBT_HINTS = ("ผ่อน", "หนี้", "บัตร", "ค่างวด", "สินเชื่อ", "ยอด", "รถ", "บ้าน", "คอนโด",
+                    "กยศ", "บูโร", "บุโร", "บรูโ", "เครดิต", "มือถือ", "สหกรณ์", "ไฟแนนซ์",
+                    "ลีสซิ่ง", "กู้", "งวด", "ภาระ", "ไม่มี", "ไม่ติด", "ปลอด", "เคลียร์",
+                    "ปิด", "บาท", "พัน", "หมื่น", "แสน", "ล้าน", "ร้อย", "k", "เดือนละ")
+
+
+def _r197_has_debt_signal(part):
+    try:
+        p = str(part or "").lower()
+        if any(c.isdigit() for c in p) or re.search(r"[๐-๙]", p):
+            return True
+        if any(h in p for h in _R197_DEBT_HINTS):
+            return True
+        try:
+            if _bl9._says_no_debt(p):
+                return True
+        except Exception:
+            pass
+        return False
+    except Exception:
+        return True          # ตรวจพัง = ทำแบบเดิม
+
+
+if not _R197_OFF:
+    try:
+        _R197_BASE_HARVEST = _bl9.BotEngine._harvest
+
+        def _r197_harvest(self, user_id, state, msg, awaiting):
+            try:
+                if awaiting in ("debt", "co_debt"):
+                    data = (state or {}).get("data") or {}
+                    if not data.get(awaiting) and self._is_question(msg):
+                        part = _bl9._answer_part(msg)
+                        if part and not _r197_has_debt_signal(part):
+                            print(f"[R197 HARVEST SKIP] {str(user_id)[:8]}... ไม่เก็บ {awaiting} "
+                                  f"จากเศษคำถาม {part[:30]!r} (ไม่มีข้อมูลหนี้)")
+                            if awaiting == "co_debt":
+                                return False
+                            # ข้ามขั้นเก็บช่องที่รอ แต่ยังให้ขั้น 'บอกตัวเลขมาเอง' ทำงานตามเดิม
+                            return _R197_BASE_HARVEST(self, user_id, state, msg, None)
+            except Exception as _e:
+                print("[R197 ERROR] " + str(_e)[:80])
+            return _R197_BASE_HARVEST(self, user_id, state, msg, awaiting)
+
+        _bl9.BotEngine._harvest = _r197_harvest
+        if "_harvest" in CalmBotEngine.__dict__:
+            CalmBotEngine._harvest = _r197_harvest
+        print("[R197] HARVEST ไม่เก็บยอดผ่อนจากเศษคำถามที่ไม่มีข้อมูลหนี้ ('ทางเพจก')")
+    except Exception as _e:
+        print("[R197 INSTALL ERROR] " + str(_e))
+
+
+def _r197_selftest(which):
+    """เล่น _harvest ตรงๆ (ไม่ยิง AI ไม่ลงชีต)"""
+    try:
+        eng = CalmBotEngine()
+
+        def _h(msg, aw):
+            st = {"data": {}, "awaiting": aw}
+            took = eng._harvest("R197TEST", st, msg, aw)
+            return took, (st.get("data") or {}).get(aw)
+
+        if which == "real":                    # log จริง 10 ธ.ค. 12:14 UTC
+            t1, v1 = _h("ทางเพจการันตีว่ามีผู้เช่าถูกต้องไหมคะ", "debt")
+            t2, v2 = _h("ทางเพจการันตีว่ามีผู้เช่าถูกต้องไหมคะ", "co_debt")
+            return (not t1) and (not v1) and (not t2) and (not v2)
+        if which == "keep":                    # ของจริงต้องยังเก็บได้เหมือนเดิม
+            t1, v1 = _h("ผ่อนรถ 5000 แต่ต้องใช้เอกสารอะไรบ้างคะ", "debt")
+            t2, v2 = _h("ไม่มีค่ะ แล้วต้องใช้อะไรบ้างคะ", "debt")
+            return bool(t1 and v1 and t2 and v2)
+    except Exception as _e:
+        print("[R197 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RF1", "HARVEST หนี้จากเศษคำถาม (r197)", "_r197_selftest", ("real",), ("truthy", ""),
+         "log จริง 10 ธ.ค.: 'ทางเพจการันตีว่ามีผู้เช่าถูกต้องไหมคะ' ตอนรอยอดผ่อน เคยเก็บ debt='ทางเพจก'"),
+        ("RF2", "HARVEST หนี้จากเศษคำถาม (r197)", "_r197_selftest", ("keep",), ("truthy", ""),
+         "'ผ่อนรถ 5000 แต่…ไหมคะ' / 'ไม่มีค่ะ แล้ว…คะ' ต้องยังเก็บได้"),
+    ])
+    print("[R197] ข้อสอบ 2 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R197 EXAM ERROR] " + str(_e))
+
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
