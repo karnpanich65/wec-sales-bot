@@ -18927,6 +18927,147 @@ except Exception as _e:
 
 
 
+# ======================================================================
+# r198 · 12 ธ.ค. 2569 (Growth Loop) — รายได้ "ต่อวัน" ถูกอ่านเป็นรายเดือน + คำถามเกณฑ์ถูกเก็บเป็นรายได้
+# อาการจาก log จริง (11 ธ.ค. เพจ …209 เคส 35082046… ค้าขาย):
+#   17:55 UTC 'เข้าทุกวัน ขั้นต่ำ 5000-8000บาทต่อวัน' -> [R125 RANGE] 8000 -> R163 ทวน
+#         'รายได้ต่อเดือนประมาณ 8,000 บาท ตรงไหมคะ' (จริง ~5–8 พัน/วัน)
+#   17:58 UTC ลูกค้าถามกลับ 'ต้องรายได้เป๋นแสนรึครับ' -> [R125 INC] 0 -> 100000 เก็บเป็นรายได้
+#   -> ลูกค้าบอก 'รายได้ 80,000ต่อเดือน' แล้ว 'แจ้งไปแล้วไงครับ' 'ถามซ้ำ' -> [STOP] + [COMPLAINT] ลีดหลุด
+# แก้ (ชั้นนอกตัวอ่านรายได้ · ไม่แตะถ้อยคำ/เกรด/เกณฑ์/กฎแจก/ชีต):
+#   ก) ข้อความรายได้ "ต่อวัน/วันละ/รายวัน" ที่ไม่มีคำว่าเดือน = ไม่อ่านเป็นรายได้รายเดือน (คืนไม่มีค่า -> บอทถามรายเดือนตามปกติ)
+#   ข) คำถามเกณฑ์ (ต้อง/ขั้นต่ำ/อย่างน้อย/ถึงจะ/กี่ + ไหม/รึ/หรอ/?) ที่ไม่มีตัวเลขเลย = ไม่ใช่รายได้ของลูกค้า
+#   ข้อความมีตัวเลข+เดือน ('รายได้ 80,000ต่อเดือนยังยื่นกู้ได้ไหม') อ่านเหมือนเดิม · log [R198 DAILY] / [R198 ASK]
+# ปิด: R198_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ c44efef (r197)
+# ======================================================================
+_R198_OFF = os.environ.get("R198_OFF", "") == "1"
+_R198_RX_DAY = re.compile(r"(ต่อ\s*(?:1\s*)?วัน|/\s*วัน|วันละ|รายวัน|ต่อวัน)")
+_R198_RX_Q = re.compile(r"(ไหม|มั้ย|มั๊ย|มัย|รึ|เหรอ|หรอ|ป่าว|เปล่า|\?|กี่)")
+_R198_RX_REQ = re.compile(r"(?:ต้อง|ขั้นต่ำ|อย่างน้อย|ถึงจะ)(?:มี)?\s*(?:รายได้|เงินเดือน)?\s*"
+                           r"(?:เป็น|เป๋น|ถึง|สัก|ซัก|ประมาณ)?\s*(?:หลัก)?\s*(?:พัน|หมื่น|แสน|ล้าน)"
+                           r"|กี่\s*(?:พัน|หมื่น|แสน)")   # ตัวเลขต้องอยู่ในประโยคเกณฑ์เอง
+_R198_RX_ME = re.compile(r"(ผม|หนู|ฉัน|เรา|กระผม|ตัวเอง|เค้า|เขา|แฟน|สามี|ภรรยา)")
+_R198_LAST = {"m": None}
+
+
+def _r198_skip(msg):
+    """คืนเหตุผล ('DAILY'/'ASK') ถ้าข้อความนี้ไม่ควรอ่านเป็นรายได้รายเดือน · ไม่ใช่ = ''"""
+    try:
+        t = str(msg if msg is not None else "")
+        if not t:
+            return ""
+        if _R198_RX_DAY.search(t) and "เดือน" not in t:
+            return "DAILY"
+        has_digit = any(c.isdigit() for c in t) or re.search(r"[๐-๙]", t)
+        if (not has_digit) and _R198_RX_Q.search(t) and _R198_RX_REQ.search(t) \
+                and not _R198_RX_ME.search(t):
+            return "ASK"
+    except Exception as _e:
+        print("[R198 CHECK ERROR] " + str(_e)[:80])
+    return ""
+
+
+if not _R198_OFF:
+    try:
+        _R198_BASE_PARSE = _bl9._parse_income
+        _R198_BASE_RANGE = _bl9._income_range
+
+        def _r198_log(why, msg):
+            if _R198_LAST["m"] != msg:              # log ครั้งเดียวต่อข้อความ
+                _R198_LAST["m"] = msg
+                print(f"[R198 {why}] ไม่อ่านเป็นรายได้รายเดือน: '{str(msg)[:40]}'")
+
+        def _r198_parse_income(msg):
+            try:
+                why = _r198_skip(msg)
+                if why:
+                    _r198_log(why, msg)
+                    return None
+            except Exception as _e:
+                print("[R198 PARSE ERROR] " + str(_e)[:80])
+            return _R198_BASE_PARSE(msg)
+
+        def _r198_income_range(msg):
+            try:
+                why = _r198_skip(msg)
+                if why:
+                    _r198_log(why, msg)
+                    return None
+            except Exception as _e:
+                print("[R198 RANGE ERROR] " + str(_e)[:80])
+            return _R198_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r198_parse_income
+        _bl9._income_range = _r198_income_range
+        globals()["_parse_income"] = _r198_parse_income
+        globals()["_income_range"] = _r198_income_range
+        print("[R198] รายได้ 'ต่อวัน' ไม่อ่านเป็นรายเดือน + คำถามเกณฑ์ ('ต้องรายได้เป็นแสนรึ') ไม่เก็บเป็นรายได้")
+    except Exception as _e:
+        print("[R198 INSTALL ERROR] " + str(_e))
+
+
+def _r198_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R198" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R198P"
+    sk = P + ":" + tag
+    try:
+        pi, rg = _bl9._parse_income, _bl9._income_range
+        if which == "real":                    # log จริง 11 ธ.ค. 17:55 / 17:58 UTC
+            return (not pi("เข้าทุกวัน ขั้นต่ำ 5000-8000บาทต่อวัน")
+                    and not rg("เข้าทุกวัน ขั้นต่ำ 5000-8000บาทต่อวัน")
+                    and not pi("ต้องรายได้เป๋นแสนรึครับ")
+                    and not pi("ต้องมีเงินเดือนกี่หมื่นคะ")
+                    and not pi("รายได้วันละ 1500"))
+        if which == "keep":                    # ของจริงต้องอ่านเหมือนเดิม
+            return (pi("ขอถามครับ รายได้ 80,000ต่อเดือนยังยื่นกู้ได้ไหม") == 80000
+                    and pi("รายได้เป็นแสนครับ") == 100000
+                    and pi("เดือนละ 3 หมื่น วันละพัน") == 30000
+                    and pi("รายได้ 30000 กู้ได้ไหมคะ") == 30000
+                    and pi("70000-80000") == 80000
+                    and pi("เงินเดือนสองหมื่นห้าครับ") == 25000
+                    and pi("เงินเดือน 25000 ต้องมีผู้กู้ร่วมไหม") == 25000
+                    and pi("ผมได้เป็นแสนต้องมีผู้กู้ร่วมไหม") == 100000
+                    and pi("เงินเดือนหมื่นห้า ต้องมีคนกู้ร่วมไหม") == 15000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สนใจครับ", "ซื้อปล่อยเช่า", "ค้าขายครับ", "เข้าทุกวัน ขั้นต่ำ 5000-8000บาทต่อวัน"):
+                eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            inc = str(d.get("income") or "")
+            return "8000" not in inc.replace(",", "")
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R198 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RG1", "รายได้ต่อวัน/คำถามเกณฑ์ (r198)", "_r198_selftest", ("real",), ("truthy", ""),
+         "log จริง 11 ธ.ค.: '5000-8000บาทต่อวัน' เคยได้ 8,000/เดือน · 'ต้องรายได้เป๋นแสนรึครับ' เคยเก็บ 100,000"),
+        ("RG2", "รายได้ต่อวัน/คำถามเกณฑ์ (r198)", "_r198_selftest", ("keep",), ("truthy", ""),
+         "'รายได้ 80,000ต่อเดือนยังยื่นกู้ได้ไหม' 'รายได้เป็นแสนครับ' 'เดือนละ 3 หมื่น วันละพัน' ต้องอ่านเหมือนเดิม"),
+        ("RG3", "รายได้ต่อวัน/คำถามเกณฑ์ (r198)", "_r198_selftest", ("engine",), ("truthy", ""),
+         "เล่นแชทผ่าน engine: ค้าขาย -> '5000-8000บาทต่อวัน' ต้องไม่เก็บรายได้ 8,000"),
+    ])
+    print("[R198] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R198 EXAM ERROR] " + str(_e))
+
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
