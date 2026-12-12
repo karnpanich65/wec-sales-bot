@@ -19068,6 +19068,139 @@ except Exception as _e:
 
 
 
+
+# ======================================================================
+# r199 · 13 ธ.ค. 2569 (Growth Loop) — ยอด "ส่วนต่าง/เงินทอน" ถูกเก็บเป็นรายได้
+# อาการจาก log จริง (12 ธ.ค. 06:21 UTC เพจ …194 เคส 28580881… มาจากโฆษณา):
+#   บอทถามรายได้ 4 รอบ -> [R152] เลิกถาม -> ลูกค้าพิมพ์ 'อยากได้ส่วนต่าง 800,000 บาทคอนโดติดบีทีเ…'
+#   -> เก็บช่องรายได้ = ข้อความนี้ (800,000/เดือน) -> [LABEL OK] ติดป้าย "ผ่านเกณฑ์รายได้" + [R179 HIGH] ×6
+#   (จริง = ยอดเงินทอนที่อยากได้ ไม่ใช่รายได้ · ลูกค้ามีบัตรเครดิต 400,000)
+# แก้ (ชั้นนอกตัวอ่านรายได้ · ไม่แตะถ้อยคำ/เกรด/เกณฑ์/กฎแจก/ชีต):
+#   ข้อความที่มีคำเงินก้อนที่ไม่ใช่รายได้ (ส่วนต่าง/เงินทอน/ทอนเงิน/เงินคืน/แคชแบ็ก · ไม่รวม วงเงิน/งบ เพราะ "25000 ได้วงเงินเท่าไหร่" คือรายได้)
+#   ตามด้วยตัวเลข (ไม่มีตัวเลขอื่นก่อนหน้า) และ "ไม่มี" คำบอกรายได้ (รายได้/เงินเดือน/เดือนละ/ต่อเดือน/ได้เดือน/ฐาน) = ไม่อ่านเป็นรายได้ -> บอทถามรายได้ตามปกติ
+#   ข้อความที่มีคำบอกรายได้ ('รายได้ 40,000 อยากได้ส่วนต่าง 5 แสน') ไม่ถูกตัด ส่งให้ตัวอ่านเดิมเหมือนเดิม · log [R199 SKIP]
+# ปิด: R199_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ be7cf79 (r198)
+# ======================================================================
+_R199_OFF = os.environ.get("R199_OFF", "") == "1"
+_R199_RX_LUMP = re.compile(r"(ส่วนต่าง|เงินทอน|ทอนเงิน|เงินคืน|แคช\s*แบ[็]?[กค]|cash\s*back)",
+                           re.IGNORECASE)
+_R199_RX_INC = re.compile(r"(รายได้|เงินเดือน|เดือนละ|ต่อเดือน|/\s*เดือน|ได้เดือน|ฐาน|salary|income)",
+                          re.IGNORECASE)
+_R199_LAST = {"m": None}
+
+
+def _r199_skip(msg):
+    """True = ข้อความนี้พูดถึงเงินก้อน (ส่วนต่าง/วงเงิน/งบ) ไม่ใช่รายได้ต่อเดือน"""
+    try:
+        t = str(msg if msg is not None else "")
+        mt = _R199_RX_LUMP.search(t) if t else None
+        if mt and not _R199_RX_INC.search(t):
+            before, after = t[:mt.start()], t[mt.end():mt.end() + 14]
+            # ตัวเลขต้องตามหลังคำเงินก้อน และไม่มีตัวเลขอื่นมาก่อน ('45000 ครับ อยากได้เงินคืนด้วย' = รายได้ อ่านเหมือนเดิม)
+            if re.search(r"[0-9๐-๙]|หมื่น|แสน|ล้าน", after) and not re.search(r"[0-9๐-๙]", before):
+                return True
+    except Exception as _e:
+        print("[R199 CHECK ERROR] " + str(_e)[:80])
+    return False
+
+
+if not _R199_OFF:
+    try:
+        _R199_BASE_PARSE = _bl9._parse_income
+        _R199_BASE_RANGE = _bl9._income_range
+
+        def _r199_log(msg):
+            if _R199_LAST["m"] != msg:              # log ครั้งเดียวต่อข้อความ
+                _R199_LAST["m"] = msg
+                print(f"[R199 SKIP] เงินก้อน ไม่ใช่รายได้: '{str(msg)[:40]}'")
+
+        def _r199_parse_income(msg):
+            try:
+                if _r199_skip(msg):
+                    _r199_log(msg)
+                    return None
+            except Exception as _e:
+                print("[R199 PARSE ERROR] " + str(_e)[:80])
+            return _R199_BASE_PARSE(msg)
+
+        def _r199_income_range(msg):
+            try:
+                if _r199_skip(msg):
+                    _r199_log(msg)
+                    return None
+            except Exception as _e:
+                print("[R199 RANGE ERROR] " + str(_e)[:80])
+            return _R199_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r199_parse_income
+        _bl9._income_range = _r199_income_range
+        globals()["_parse_income"] = _r199_parse_income
+        globals()["_income_range"] = _r199_income_range
+        print("[R199] ยอดส่วนต่าง/เงินทอน ไม่เก็บเป็นรายได้")
+    except Exception as _e:
+        print("[R199 INSTALL ERROR] " + str(_e))
+
+
+def _r199_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R199" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R199P"
+    sk = P + ":" + tag
+    try:
+        pi, rg = _bl9._parse_income, _bl9._income_range
+        if which == "real":                    # log จริง 12 ธ.ค. 06:21 UTC
+            return (not pi("อยากได้ส่วนต่าง 800,000 บาทคอนโดติดบีทีเ")
+                    and not rg("อยากได้ส่วนต่าง 800,000 บาทคอนโดติดบีทีเ")
+                    and not pi("อยากได้เงินทอน 3 แสน")
+                    and pi("45000 ครับ อยากได้เงินคืนด้วย") == 45000)
+        if which == "keep":                    # ของจริงต้องอ่านเหมือนเดิม
+            return ((not _r199_skip("รายได้ 40,000 อยากได้ส่วนต่าง 5 แสน"))
+                    and pi("รายได้ 40,000 ครับ") == 40000
+                    and pi("เงินเดือน 30000 ครับ") == 30000
+                    and pi("รายได้ 30000 กู้ได้ไหมคะ") == 30000
+                    and pi("35000") == 35000
+                    and pi("70000-80000") == 80000
+                    and pi("เงินเดือนสองหมื่นห้าครับ") == 25000
+                    and pi("เดือนละ 3 หมื่น วันละพัน") == 30000
+                    and pi("25000 ได้วงเงินเท่าไหร่คะ") == 25000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สนใจคอนโดปล่อยเช่า", "ซื้อปล่อยเช่า", "ทำงานประจำ",
+                      "อยากได้ส่วนต่าง 800,000 บาทคอนโดติดบีทีเอส"):
+                eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return "800" not in str(d.get("income") or "")
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R199 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RH1", "เงินก้อนไม่ใช่รายได้ (r199)", "_r199_selftest", ("real",), ("truthy", ""),
+         "log จริง 12 ธ.ค.: 'อยากได้ส่วนต่าง 800,000 บาท…' เคยเก็บเป็นรายได้ 800,000 + ป้ายผ่านเกณฑ์"),
+        ("RH2", "เงินก้อนไม่ใช่รายได้ (r199)", "_r199_selftest", ("keep",), ("truthy", ""),
+         "'รายได้ 40,000' 'เงินเดือน 30000' '35000' ต้องอ่านเหมือนเดิม · ข้อความมีคำบอกรายได้ไม่ถูกตัด"),
+        ("RH3", "เงินก้อนไม่ใช่รายได้ (r199)", "_r199_selftest", ("engine",), ("truthy", ""),
+         "เล่นแชทผ่าน engine: ประจำ -> 'อยากได้ส่วนต่าง 800,000' ต้องไม่เก็บเป็นรายได้"),
+    ])
+    print("[R199] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R199 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
