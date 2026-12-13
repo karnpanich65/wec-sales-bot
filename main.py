@@ -19201,6 +19201,380 @@ except Exception as _e:
     print("[R199 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r200 (13 ธ.ค. 69 · Gift เคาะ "A") — เพจ Wealth Estate คุยไม่รู้เรื่อง (อ่าน Chat_Log 8–10 ธ.ค. ครบ 428 แถว)
+#  (1) ตอบเป้าหมายแล้วโดนถามซ้ำ: "ปล่อยครับ" / "อยุ่เอง" ไม่ถูกเก็บเป็นเป้าหมาย -> ถามซ้ำภายหลัง
+#      + "ยกเลิกไม่สนใจ" บอทยังถามต่อ -> นับเป็นขอเลิกคุย (STOP ระดับ 2 เดิม)
+#  (2) สรุปท้ายแชท "ยอดผ่อน — ยังไม่ได้รับข้อมูล" ทั้งที่ลูกค้าพิมพ์ "รถ 12,000 บาท บัตรเครดิต 5,000" (ตอบช้ากว่าคำถาม 1 จังหวะ)
+#      -> ยอดผ่อนที่มาทีหลัง (มีคำหนี้ + ตัวเลขต่อเดือน) = เก็บ
+#  (3) ข้อความทักกลับ/ทวนเอาคำลูกค้ามาวางดิบ ("ที่ได้ข้อมูลไว้คือ 40000", "ลูกค้าสนใจสวัสดีค่ะขอปรึกษา…")
+#      -> ทวนจากข้อมูลที่สรุปแล้ว ("สนใจลงทุนปล่อยเช่า รายได้ประมาณ 40,000 บาท/เดือน") ไม่รู้ = ไม่ทวน
+#  (4) ถาม 2 เรื่องในข้อความเดียว ("ขอชื่อและเบอร์ | ขอถามอายุ") -> เหลือข้อเดียว (เบอร์ก่อน · อายุถามหลังได้เบอร์)
+#  (5) ลูกค้า "โทรมาตอนนี้ได้เลยไหม / รอสาย" / "ไม่ได้คุยกับจนท.สักที" -> บอทถามรายได้
+#      -> หยุดถาม ตอบรับ + ขอเบอร์ถ้ายังไม่มี + สัญญาณ 🔥 ในชีต + แจ้งเตือนเซล
+#  (6) ลูกค้าพิมพ์ภาษาอังกฤษ ได้คำถามภาษาไทย -> คำถามคัดกรองเป็นภาษาอังกฤษ
+# ไม่แตะ: เกณฑ์เกรด · กฎแจก · ถ้อยคำข้อความแรก (กอง B รอ Gift) · prompt AI
+# ปิด: R200_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 25ba9f0 (r199)
+# ======================================================================
+_R200_OFF = os.environ.get("R200_OFF", "") == "1"
+_R200_CALLNOW = re.compile(
+    r"(โทร(มา|หา|กลับ)?[^0-9]{0,14}(ได้เลย|ตอนนี้|เลยไหม|เลยมั้ย|เลยค่ะ|เลยครับ|เลยคะ|ด่วน))|รอสาย"
+    r"|ไม่ได้คุยกับ|ไม่มีใคร(ติดต่อ|โทร)|ยังไม่มีใคร(ติดต่อ|โทร)|ไม่ได้รับการติดต่อ|ไม่มีคนโทร|ไม่เห็นโทร|ไม่มีใครมาคุย")
+R200_CALL_HAVE = "รับทราบครับ แจ้งที่ปรึกษาให้โทรกลับโดยเร็วแล้วครับ 🙏"
+R200_CALL_HAVE_F = "รับทราบค่ะ แจ้งที่ปรึกษาให้โทรกลับโดยเร็วแล้วค่ะ 🙏"
+R200_CALL_NEED = "รับทราบครับ ขอเบอร์ที่สะดวกให้โทรหน่อยครับ เดี๋ยวแจ้งที่ปรึกษาโทรกลับโดยเร็วครับ 🙏"
+R200_CALL_NEED_F = "รับทราบค่ะ ขอเบอร์ที่สะดวกให้โทรหน่อยนะคะ เดี๋ยวแจ้งที่ปรึกษาโทรกลับโดยเร็วค่ะ 🙏"
+_R200_DEBT_WORDS = ("ผ่อน", "รถ", "บัตร", "บ้าน", "สินเชื่อ", "กยศ", "คอนโด", "มอเตอร์ไซค์", "ลีสซิ่ง", "หนี้")
+_R200_INC_WORDS = ("เงินเดือน", "รายได้", "รับเดือนละ", "ได้เดือนละ", "ฐาน", "โอที")
+_R200_EN = {
+    "objective": "Are you looking to buy a condo to rent out, or to live in yourself?",
+    "income": ("Are you a salaried employee? Roughly how much is your monthly income? "
+               "It helps us check a loan amount that stays comfortable."),
+    "debt": "Do you have any monthly repayments now (home, car, credit card)? Roughly how much in total per month?",
+    "age": "May I ask your age? Banks set the loan term by age, which affects the monthly installment.",
+    "contact": "Could I have your phone number (or LINE ID)? Our consultant will call you with options that fit your budget.",
+    "coborrow": "Is there anyone who could co-borrow with you (partner, parents, siblings)? It can raise the loan amount a lot.",
+}
+_R200_STATS = {"callnow": 0, "late_debt": 0, "one_q": 0, "en": 0}
+
+
+def _r200_obj_label(obj):
+    o = str(obj or "")
+    if not o:
+        return ""
+    if "เจ้าของห้อง" in o or "หาห้องเช่า" in o:
+        return ""
+    if "หนี้" in o:
+        return "อยากรวมหนี้/ปิดหนี้"
+    if any(w in o for w in ("ปล่อย", "ลงทุน", "เช่า", "เก็งกำไร", "passive", "รายได้เสริม")):
+        return "ลงทุนปล่อยเช่า"
+    if any(w in o for w in ("อยู่", "อยุ่", "อาศัย", "ให้ลูก", "ให้พ่อแม่")):
+        return "ซื้ออยู่เอง"
+    return ""
+
+
+def _r200_income_n(d):
+    try:
+        if d.get("income_unknown") or d.get("income_refused"):
+            return 0
+        v = d.get("income_baht") or _bl9._parse_income(str(d.get("income") or ""))
+        v = int(v or 0)
+        return v if 1000 <= v <= 2000000 else 0
+    except Exception:
+        return 0
+
+
+def _r200_is_en(msg):
+    t = str(msg or "")
+    thai = len(re.findall(r"[฀-๿]", t))
+    lat = len(re.findall(r"[A-Za-z]", t))
+    return lat >= 12 and thai == 0 and len(re.findall(r"[A-Za-z]{2,}", t)) >= 3
+
+
+def _r200_late_debt(msg):
+    """คืนยอดผ่อนต่อเดือนรวม ถ้าข้อความบอกหนี้ + ตัวเลขต่อเดือนชัด · ไม่ใช่ = None"""
+    t = str(msg or "")
+    if not any(w in t for w in _R200_DEBT_WORDS) or any(w in t for w in _R200_INC_WORDS):
+        return None
+    if re.search(r"ยอด(คง)?เหลือ|คงเหลือ|หนี้รวม|ยอดหนี้|แสน|ล้าน", t):
+        return None                                  # ยอดหนี้คงเหลือ ไม่ใช่ยอดผ่อนต่อเดือน
+    try:
+        nums = [n for n in _bl9._all_amounts(t) if 500 <= n <= 150000]
+    except Exception:
+        return None
+    if not nums or len(nums) > 4:
+        return None
+    return sum(nums)
+
+
+if not _R200_OFF:
+    # ---- (1) คำตอบเป้าหมายสั้นๆ ที่ของเดิมไม่รู้จัก ----
+    try:
+        for _w in ("ปล่อย", "อยุ่", "รวมหนี้", "ปิดหนี้"):
+            if _w not in _bl9._OBJECTIVE_WORDS:
+                _bl9._OBJECTIVE_WORDS.append(_w)
+        print("[R200] เป้าหมาย: รู้จัก 'ปล่อย' 'อยุ่เอง' 'รวมหนี้/ปิดหนี้' แล้ว ไม่ถามซ้ำ")
+    except Exception as _e:
+        print("[R200 OBJ ERROR] " + str(_e))
+    try:
+        _R200_BASE_STOP = detect_stop
+
+        def detect_stop(text):
+            lv = _R200_BASE_STOP(text)
+            if lv:
+                return lv
+            try:
+                t = re.sub(r"\s+", "", str(text or ""))
+                if (len(t) <= 22 and re.match(r"^(ยกเลิก|ไม่สนใจ|ไม่สนค่ะ|ไม่สนครับ)", t)
+                        and not re.search(r"ห้อง|โซน|ทำเล|แถว|ย่าน|ราคา|โครงการ|ตึก", t)):
+                    return 2
+            except Exception:
+                pass
+            return 0
+        print("[R200] 'ยกเลิก/ไม่สนใจ' สั้นๆ = ขอเลิกคุย (ปิดสุภาพเหมือนเดิม)")
+    except Exception as _e:
+        print("[R200 STOP ERROR] " + str(_e))
+
+    # ---- (3) ทวนจากข้อมูลที่สรุปแล้ว ไม่วางคำลูกค้าดิบ ----
+    try:
+        _R200_BASE_RECAP = _bl9.BotEngine._recap
+        _R200_BASE_RECAP_SHORT = _bl9.BotEngine._recap_short
+
+        def _recap_r200(self, data):
+            try:
+                d = data or {}
+                parts = []
+                lab = _r200_obj_label(d.get("objective"))
+                if lab:
+                    parts.append("ลูกค้าสนใจ" + lab)
+                n = _r200_income_n(d)
+                if n:
+                    parts.append(f"รายได้ประมาณ {n:,} บาท/เดือน")
+                return " ".join(parts)
+            except Exception as _e:
+                print("[R200 RECAP ERROR] " + str(_e))
+                return _R200_BASE_RECAP(self, data)
+
+        def _recap_short_r200(self, data):
+            try:
+                d = data or {}
+                parts = []
+                lab = _r200_obj_label(d.get("objective"))
+                if lab:
+                    parts.append("สนใจ" + lab)
+                n = _r200_income_n(d)
+                if n:
+                    parts.append(f"รายได้ประมาณ {n:,} บาท/เดือน")
+                return " ".join(parts)
+            except Exception as _e:
+                print("[R200 RECAP ERROR] " + str(_e))
+                return _R200_BASE_RECAP_SHORT(self, data)
+
+        _bl9.BotEngine._recap = _recap_r200
+        _bl9.BotEngine._recap_short = _recap_short_r200
+        print("[R200] ทวน/ทักกลับ: ใช้ข้อมูลที่สรุปแล้ว ไม่วางคำลูกค้าดิบ")
+    except Exception as _e:
+        print("[R200 RECAP INSTALL ERROR] " + str(_e))
+
+    # ---- (2)(4)(5)(6) ชั้นนอกสุดของ process ----
+    try:
+        _R200_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r200(self, user_message, user_id, referral=None, platform="facebook",
+                          page_id="", brand="", sheet_tab="", gender=""):
+            skey = (str(page_id) + ":" + str(user_id)) if page_id else str(user_id)
+            st = _lead_states.get(skey)
+            msg = str(user_message or "")
+            fem = (gender == "female")
+            try:
+                if (st and not st.get("handover") and not st.get("bot_off")
+                        and not st.get("owner") and not st.get("renter")
+                        and _R200_CALLNOW.search(msg.replace(" ", ""))):
+                    d = st.setdefault("data", {})
+                    have = bool(d.get("contact"))
+                    reply = ((R200_CALL_HAVE_F if fem else R200_CALL_HAVE) if have
+                             else (R200_CALL_NEED_F if fem else R200_CALL_NEED))
+                    if not have:
+                        st["awaiting"] = "contact"
+                    d["callback_req"] = msg[:120]
+                    _bl9.BotEngine._add_signal(st, "🔥 ลูกค้าขอให้โทรทันที/บอกว่ายังไม่มีใครติดต่อ: " + msg[:80])
+                    st["last_seen"] = int(time.time())
+                    try:
+                        self._upsert_lead(st)
+                    except Exception:
+                        pass
+                    try:
+                        self._log(user_id, user_message, reply)
+                        self._persist(user_id, st, user_message, reply, "r200")
+                    except Exception as _pe:
+                        print("[R200 PERSIST ERROR] " + str(_pe))
+                    try:
+                        alert_complaint(str(user_id), msg, page_id=page_id, kind="ลูกค้าขอให้โทรทันที",
+                                        tail="ลูกค้ารอสาย/ยังไม่มีใครติดต่อ — โทรกลับด่วนครับ")
+                    except Exception as _ae:
+                        print("[R200 ALERT ERROR] " + str(_ae))
+                    _R200_STATS["callnow"] += 1
+                    print("[R200 CALLNOW] " + _mask(str(user_id)) + " ลูกค้าขอให้โทร -> หยุดถาม แจ้งเซล"
+                          + (" (มีเบอร์แล้ว)" if have else " (ขอเบอร์)"))
+                    return reply, (d.get("grade") or None)
+                if st:
+                    d = st.setdefault("data", {})
+                    if d.get("debt_baht") is None and st.get("awaiting") != "income":
+                        dv = _r200_late_debt(msg)
+                        if dv:
+                            d["debt_baht"] = dv
+                            d["debt"] = (str(d.get("debt") or "") + " " + msg).strip()[:200]
+                            _R200_STATS["late_debt"] += 1
+                            print(f"[R200 DEBT LATE] {_mask(str(user_id))} เก็บยอดผ่อนที่ตอบตามมา {dv:,}/เดือน")
+                    if _r200_is_en(msg):
+                        st["r200_en"] = True
+                    elif re.search(r"[฀-๿]{3,}", msg):
+                        st["r200_en"] = False
+            except Exception as _e:
+                print("[R200 PRE ERROR] " + str(_e)[:100])
+            out = _R200_BASE_PROCESS(self, user_message, user_id, referral=referral, platform=platform,
+                                     page_id=page_id, brand=brand, sheet_tab=sheet_tab, gender=gender)
+            try:
+                if not (isinstance(out, tuple) and out and isinstance(out[0], str)):
+                    return out
+                reply, rest = out[0], out[1:]
+                parts = reply.split(MSG_SPLIT)
+                st = _lead_states.get(skey) or {}
+                topics = [_r151_topic(p) for p in parts]
+                # (4) เบอร์ + คำถามอื่นในข้อความเดียว -> ถามข้ออื่นก่อน (อายุ ฯลฯ) เบอร์ถามรอบถัดไป
+                if "contact" in topics and any(t and t != "contact" for t in topics):
+                    keep = [p for p, t in zip(parts, topics) if t != "contact"]
+                    if keep and keep != parts:
+                        parts = keep
+                        try:
+                            _a = st.setdefault("asked", {})
+                            if _a.get("contact"):
+                                _a["contact"] = max(0, int(_a.get("contact") or 0) - 1)
+                        except Exception:
+                            pass
+                        st["r200_contact_next"] = True
+                        _R200_STATS["one_q"] += 1
+                        print("[R200 ONE Q] " + _mask(str(user_id)) + " ถามทีละข้อ (เบอร์ถามรอบถัดไป)")
+                elif (st.get("r200_contact_next") and not (st.get("data") or {}).get("contact")
+                      and not st.get("done") and "contact" not in topics
+                      and not any(topics)):
+                    # รอบก่อนเลื่อนคำถามเบอร์ไว้ และรอบนี้ไม่มีคำถามอื่น -> ถามเบอร์ต่อท้าย
+                    st.pop("r200_contact_next", None)
+                    _cq = _bl9.QUALIFY_QUESTIONS[3]
+                    parts = [p for p in parts if p.strip() and not re.search(r"ไหน|ไหม|มั้ย|เท่าไหร่|เท่าไร|\?|หรือ(เปล่า|ยัง)", p)] + [_bl9.to_female(_cq) if fem else _cq]
+                    st["awaiting"] = "contact"
+                    print("[R200 ONE Q] " + _mask(str(user_id)) + " ถามเบอร์ที่เลื่อนไว้")
+                # (6) ลูกค้าพิมพ์อังกฤษ -> คำถามคัดกรองภาษาอังกฤษ
+                if st is not None and _r200_is_en(msg):
+                    st["r200_en"] = True
+                if st.get("r200_en"):
+                    new = []
+                    for p, t in zip(parts, [_r151_topic(x) for x in parts]):
+                        if t in _R200_EN and re.search(r"[฀-๿]", p):
+                            new.append(_R200_EN[t])
+                            _R200_STATS["en"] += 1
+                        else:
+                            new.append(p)
+                    parts = new
+                return (MSG_SPLIT.join(parts),) + tuple(rest)
+            except Exception as _e:
+                print("[R200 POST ERROR] " + str(_e)[:100])
+                return out
+
+        CalmBotEngine.process = _process_r200
+        print("[R200] ลูกค้าขอให้โทร = หยุดถาม+แจ้งเซล · ยอดผ่อนที่ตอบตามมาเก็บ · ถามทีละข้อ · ลูกค้าอังกฤษถามเป็นอังกฤษ")
+    except Exception as _e:
+        print("[R200 PROCESS INSTALL ERROR] " + str(_e))
+
+
+def _r200_selftest(which):
+    tag = "__R200" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R200P"
+    sk = P + ":" + tag
+    _key = _bl9.ANTHROPIC_API_KEY
+    try:
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _bl9.ANTHROPIC_API_KEY = ""
+        g = globals()
+        real_alert = g.get("alert_complaint")
+        sent = []
+        g["alert_complaint"] = lambda *a, **k: sent.append(k.get("kind"))
+
+        def say(m):
+            o = eng.process(m, tag, page_id=P)
+            return str(o[0] if isinstance(o, tuple) else o)
+        try:
+            if which == "obj_short":                      # 8–10 ธ.ค. "ปล่อยครับ" / "อยุ่เอง"
+                say("สนใจครับ")
+                say("ปล่อยครับ")
+                ok1 = bool((_lead_states.get(sk) or {}).get("data", {}).get("objective"))
+                tag2 = tag + "b"
+                eng.process("สนใจ", tag2, page_id=P)
+                eng.process("อยุ่เอง", tag2, page_id=P)
+                ok2 = bool((_lead_states.get(P + ":" + tag2) or {}).get("data", {}).get("objective"))
+                _lead_states.pop(P + ":" + tag2, None)
+                return ok1 and ok2
+            if which == "stop":                           # "ยกเลิกไม่สนใจ"
+                return detect_stop("ยกเลิกไม่สนใจ") == 2 and detect_stop("ห้องแถวไม่สนใจค่ะ") == 0
+            if which == "late_debt":                      # 50b6: ยอดผ่อนตอบช้ากว่าคำถาม
+                for m in ("สนใจลงทุนปล่อยเช่าครับ", "ประจำครับ", "4หมื่น", "มีครับ", "มีรถกับบัตรเครดิต",
+                          "รถ 12,000 บาท  บัตรเครดิต 5,000", "อายุ 49"):
+                    say(m)
+                r = say("0994719169")
+                d = (_lead_states.get(sk) or {}).get("data", {})
+                return d.get("debt_baht") == 17000 and "ยังไม่ได้รับข้อมูล" not in r
+            if which == "late_debt_guard":
+                return (_r200_late_debt("ยอดคงเหลือบ้าน 1,600,000") is None
+                        and _r200_late_debt("เงินเดือน 30000 ผ่อนรถ 5000") is None
+                        and _r200_late_debt("ผ่อนรถ 8,500") == 8500)
+            if which == "recap":
+                e = CalmBotEngine()
+                a = e._recap_short({"objective": "สวัสดีค่ะขอปรึกษาหน่อยนะคะอยากรวมหนี้ให้อยู่ก้อนเดียว", "income": "40000"})
+                b = e._recap_short({"objective": "สนใจอยู่เองคับติดรถไฟฟ้า", "income": "2) 25,000-40,000 ครับ"})
+                return (a == "สนใจอยากรวมหนี้/ปิดหนี้ รายได้ประมาณ 40,000 บาท/เดือน"
+                        and b.startswith("สนใจซื้ออยู่เอง") and "2)" not in b)
+            if which == "one_q":                          # 8f59: เบอร์ + อายุ ข้อความเดียว
+                say("ปล่อยเช่า")
+                say("60000")
+                r = say("ไม่มี")
+                n_q = sum(1 for p in r.split(MSG_SPLIT) if _r151_topic(p))
+                r2 = say("40")
+                r3 = r2 if "เบอร์" not in r2 else r2
+                d = (_lead_states.get(sk) or {}).get("data", {})
+                return n_q == 1 and "อายุ" in r and "เบอร์" in r3
+            if which == "callnow":                        # c42f: บ่น + ขอให้โทรทันที
+                say("สนใจลงทุนปล่อยเช่าครับ")
+                r = say("ไม่ได้คุยกับจนท. สักทีเลยคะ")
+                say("0812345678")
+                r2 = say("โทรมาตอนนี้ได้เลยไหมคะ จะรอสายคะ")
+                st = _lead_states.get(sk) or {}
+                return ("เบอร์" in r and "รายได้" not in r and "แจ้งที่ปรึกษา" in r2 and "รายได้" not in r2
+                        and len(sent) == 2 and any("โทรทันที" in str(x) for x in st.get("signals") or []))
+            if which == "english":                        # 6b05
+                say("I would like to get a loan using my condominium for the floor as collateral")
+                r = say("Currently working at Japanese company Salary 52,000 + 20,000 (extra income)")
+                return not re.search(r"[฀-๿]", r)
+            return False
+        finally:
+            g["alert_complaint"] = real_alert
+    except Exception as _e:
+        print("[R200 SELFTEST ERROR] " + which + " " + str(_e))
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RV1", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("obj_short",), ("truthy", ""),
+         "8–10 ธ.ค.: 'ปล่อยครับ' / 'อยุ่เอง' ต้องเก็บเป็นเป้าหมาย ไม่ถามซ้ำ"),
+        ("RV2", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("stop",), ("truthy", ""),
+         "'ยกเลิกไม่สนใจ' = ขอเลิกคุย · 'ห้องแถวไม่สนใจ' ไม่ใช่"),
+        ("RV3", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("late_debt",), ("truthy", ""),
+         "'รถ 12,000 บัตร 5,000' ตอบช้ากว่าคำถาม -> เก็บ 17,000 · สรุปห้ามขึ้น 'ยังไม่ได้รับข้อมูล'"),
+        ("RV4", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("late_debt_guard",), ("truthy", ""),
+         "ยอดคงเหลือ/ข้อความรายได้ ห้ามเก็บเป็นยอดผ่อน"),
+        ("RV5", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("recap",), ("truthy", ""),
+         "ทวน/ทักกลับ ใช้ข้อมูลสรุป ไม่วางคำลูกค้าดิบ"),
+        ("RV6", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("one_q",), ("truthy", ""),
+         "ถามทีละข้อ: เบอร์ก่อน อายุถามหลังได้เบอร์"),
+        ("RV7", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("callnow",), ("truthy", ""),
+         "'ไม่ได้คุยกับจนท.' / 'โทรมาตอนนี้ได้เลย' -> หยุดถาม ขอเบอร์/ตอบรับ แจ้งเซล"),
+        ("RV8", "WE คุยรู้เรื่อง (r200)", "_r200_selftest", ("english",), ("truthy", ""),
+         "ลูกค้าพิมพ์อังกฤษ -> คำถามคัดกรองเป็นอังกฤษ"),
+    ])
+    print("[R200] ข้อสอบ 8 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R200 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
