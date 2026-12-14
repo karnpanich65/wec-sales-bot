@@ -19575,6 +19575,133 @@ except Exception as _e:
     print("[R200 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r201 · 14 ธ.ค. 2569 (Growth Loop) — "หักผ่านสลิป 4500" ถูกเก็บเป็นรายได้
+# อาการ (log 13 ธ.ค. 05:24 UTC เพจ …091 เคส 29367336… รับราชการ): ลูกค้าตอบเรื่องผ่อน
+#   'บ้านค่า หักผ่านสลิป 4500 บาท บัตรเครทีซี…' -> [CATCH INCOME] รายได้ 4,500
+#   (คำว่า "สลิป" อยู่ในคำบอกรายได้ · "บัตรเครทีซี" สะกดผิด ไม่ติดคำบอกหนี้)
+#   -> [R163] ทวน 'รายได้ต่อเดือนประมาณ 4,500 บาท ผ่อนอยู่เดือนละ 31,500' -> เซลต้องปิดบอท (##)
+# แก้: ข้อความที่ "หัก…สลิป/หักเงินเดือน/หักสหกรณ์" = เงินที่ถูกหักไปผ่อน ไม่ใช่รายได้
+#   ตัดวลีหักออกแล้วไม่เหลือคำบอกรายได้ (เงินเดือน/รายได้/สลิป/ฐาน/เหลือ/เงินเข้า/สุทธิ) -> ไม่อ่านเป็นรายได้
+#   'เงินเดือน 30000 หักสลิป 4500' ยังอ่านรายได้ 30,000 เหมือนเดิม · ยอดผ่อนยังเก็บทางเดิม (r200 DEBT LATE)
+# ไม่แตะ: ถ้อยคำ · เกรด · กฎแจก · ชีต
+# ปิด: R201_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ cf01ca3 (r200)
+# ======================================================================
+_R201_OFF = os.environ.get("R201_OFF", "") == "1"
+_R201_RX_DED = re.compile(r"หัก\s*(ผ่าน|จาก|ทาง|ใน|เข้า|ตาม)?\s*(บัญชี)?\s*(สลิป|เงินเดือน|สหกรณ์|สวัสดิการ)|หักสหกรณ์|สหกรณ์หัก")
+_R201_RX_INC = re.compile(r"เงินเดือน|รายได้|ได้เดือนละ|รับเดือนละ|สลิป|ฐาน|เหลือ|เงินเข้า|ได้รับ|สุทธิ")
+_R201_LAST = {"m": None}
+
+
+def _r201_skip(msg):
+    """True = ข้อความพูดถึงเงินที่ถูกหัก (ผ่อนผ่านสลิป/สหกรณ์) ไม่มีรายได้ปนอยู่"""
+    try:
+        t = str(msg if msg is not None else "")
+        if not t or not _R201_RX_DED.search(t):
+            return False
+        rest = _R201_RX_DED.sub(" ", t)
+        return not _R201_RX_INC.search(rest)
+    except Exception as _e:
+        print("[R201 CHECK ERROR] " + str(_e)[:80])
+        return False
+
+
+if not _R201_OFF:
+    try:
+        _R201_BASE_PARSE = _bl9._parse_income
+        _R201_BASE_RANGE = _bl9._income_range
+
+        def _r201_log(msg):
+            if _R201_LAST["m"] != msg:
+                _R201_LAST["m"] = msg
+                print(f"[R201 SKIP] ยอดหักสลิป ไม่ใช่รายได้: '{str(msg)[:40]}'")
+
+        def _r201_parse_income(msg):
+            try:
+                if _r201_skip(msg):
+                    _r201_log(msg)
+                    return None
+            except Exception as _e:
+                print("[R201 PARSE ERROR] " + str(_e)[:80])
+            return _R201_BASE_PARSE(msg)
+
+        def _r201_income_range(msg):
+            try:
+                if _r201_skip(msg):
+                    _r201_log(msg)
+                    return None
+            except Exception as _e:
+                print("[R201 RANGE ERROR] " + str(_e)[:80])
+            return _R201_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r201_parse_income
+        _bl9._income_range = _r201_income_range
+        globals()["_parse_income"] = _r201_parse_income
+        globals()["_income_range"] = _r201_income_range
+        print("[R201] ยอด 'หักผ่านสลิป/หักเงินเดือน' ไม่เก็บเป็นรายได้")
+    except Exception as _e:
+        print("[R201 INSTALL ERROR] " + str(_e))
+
+
+def _r201_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R201" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R201P"
+    sk = P + ":" + tag
+    try:
+        pi, rg = _bl9._parse_income, _bl9._income_range
+        if which == "real":                    # log จริง 13 ธ.ค. 05:24 UTC
+            return (not pi("บ้านค่า หักผ่านสลิป 4500 บาท บัตรเครทีซี")
+                    and not rg("บ้านค่า หักผ่านสลิป 4500 บาท บัตรเครทีซี")
+                    and not pi("หักเงินเดือน 3000 ค่ะ")
+                    and not pi("สหกรณ์หัก 6,000"))
+        if which == "keep":                    # ของจริงต้องอ่านเหมือนเดิม
+            return (pi("เงินเดือน 30000 หักสลิป 4500") == 30000
+                    and pi("สลิป 25,000 ครับ") == 25000
+                    and pi("หักสลิปแล้วเหลือ 18000") == 18000
+                    and pi("รายได้ 40,000 ครับ") == 40000
+                    and pi("35000") == 35000
+                    and pi("เงินเดือนสองหมื่นห้าครับ") == 25000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สนใจค่ะ", "ปล่อยเช่าค่ะ", "รับราชการค่า"):
+                eng.process(t, tag, page_id=P)
+            st = _lead_states.get(sk) or {}
+            st["awaiting"] = "debt"
+            eng.process("บ้านค่า หักผ่านสลิป 4500 บาท บัตรเครทีซี", tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return "4500" not in str(d.get("income") or "") and not d.get("income_baht") == 4500
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R201 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RW1", "ยอดหักสลิปไม่ใช่รายได้ (r201)", "_r201_selftest", ("real",), ("truthy", ""),
+         "log จริง 13 ธ.ค.: 'บ้านค่า หักผ่านสลิป 4500 บาท…' เคยเก็บเป็นรายได้ 4,500 แล้วทวนให้ลูกค้า"),
+        ("RW2", "ยอดหักสลิปไม่ใช่รายได้ (r201)", "_r201_selftest", ("keep",), ("truthy", ""),
+         "'เงินเดือน 30000 หักสลิป 4500' / 'สลิป 25,000' / '35000' ต้องอ่านรายได้เหมือนเดิม"),
+        ("RW3", "ยอดหักสลิปไม่ใช่รายได้ (r201)", "_r201_selftest", ("engine",), ("truthy", ""),
+         "เล่นแชทผ่าน engine: รับราชการ -> 'หักผ่านสลิป 4500' ต้องไม่เก็บเป็นรายได้"),
+    ])
+    print("[R201] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R201 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
