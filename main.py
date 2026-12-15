@@ -19702,6 +19702,165 @@ except Exception as _e:
     print("[R201 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r202 · 16 ธ.ค. 2569 (Growth Loop) — "24,000 ka" ถูกอ่านเป็น 24 ล้าน + ยอดผ่อนรวมรายได้เข้าไปด้วย
+# อาการ (log 14–15 ธ.ค.):
+#  (ก) เคส 29732116… ตอบรายได้ 'ประจำ, 24,000 ka' และ '1) 15,000-24,000 ka'
+#      ตัวอ่านเห็น k ของคำลงท้าย "ka" เป็น "พัน" -> 24,000,000 -> [R100] ถามว่ารายได้หรืองบ -> เลิกถามรายได้ ทั้งที่ลูกค้าบอกแล้ว
+#  (ข) เคส 40631208… ตอบเป็นข้อ '2.75000 / 3. บ้าน 5300 บัตร…' -> [R200 DEBT LATE] 130,300 (รวมรายได้ 75,000 · ลูกค้าแก้เองเป็น 55,300)
+#  (ค) เคส 29491967… ฟอร์มยาว -> ยอดผ่อน 455,000/เดือน (รวมหลายเลข ไม่ใช่ยอดผ่อน)
+# แก้: (ก) ตัดคำลงท้ายอักษรอังกฤษ (ka/kha/krub/krab…) ที่ตามหลังเลข 4 หลักขึ้นไป ก่อนส่งเข้า engine · '30k' '25K' อ่านเหมือนเดิม
+#      (ข) เลขที่เท่ากับรายได้ที่รู้แล้ว (ข้อความมี ≥2 เลข) ไม่นับเป็นยอดผ่อน 1 ครั้ง
+#      (ค) ยอดผ่อนที่ตอบตามมารวมเกิน 150,000/เดือน = ไม่เก็บ ปล่อยให้ถามหนี้ตามปกติ
+# ไม่แตะ: ถ้อยคำ · เกรด · กฎแจก · ชีต
+# ปิด: R202_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ fdfad08 (r201)
+# ======================================================================
+_R202_OFF = os.environ.get("R202_OFF", "") == "1"
+_R202_RX_KA = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d{4,7})\s*(?:na\s*)?"
+    r"(?:k+h?a+h?|kh?r[auo]+[bp]|k[au][bp])(?![A-Za-z])", re.I)
+_R202_TL = threading.local()
+_R202_DEBT_MAX = 150000
+
+
+def _r202_clean(msg):
+    """'24,000 ka' -> '24,000' (ka = คำลงท้าย ไม่ใช่ k = พัน)"""
+    try:
+        return _R202_RX_KA.sub(r"\1", msg) if isinstance(msg, str) else msg
+    except Exception as _e:
+        print("[R202 CLEAN ERROR] " + str(_e)[:80])
+        return msg
+
+
+def _r202_less_income(msg, out):
+    """ยอดผ่อน = ผลรวมทุกเลขในข้อความ และมีเลขรายได้ที่รู้แล้วปนอยู่ -> ตัดรายได้ออก 1 ครั้ง"""
+    inc = int(getattr(_R202_TL, "income", 0) or 0)
+    nums = [n for n in _bl9._all_amounts(str(msg)) if 500 <= n <= 150000]
+    if out and inc and len(nums) >= 2 and inc in nums and out == sum(nums):
+        return out - inc
+    return out
+
+
+if not _R202_OFF:
+    try:
+        _R202_BASE_LATE = _r200_late_debt
+        _R202_BASE_DEBT = _bl9._parse_debt_monthly
+
+        def _r202_parse_debt(msg, *a, **k):
+            out = _R202_BASE_DEBT(msg, *a, **k)
+            try:
+                return _r202_less_income(msg, out)
+            except Exception as _e:
+                print("[R202 PARSE ERROR] " + str(_e)[:80])
+                return out
+
+        _bl9._parse_debt_monthly = _r202_parse_debt
+        globals()["_parse_debt_monthly"] = _r202_parse_debt
+
+        def _r200_late_debt(msg):
+            out = _R202_BASE_LATE(msg)
+            try:
+                if not out:
+                    return out
+                out = _r202_less_income(msg, out)
+                if out > _R202_DEBT_MAX:
+                    print(f"[R202 DEBT SKIP] ยอดรวม {out:,}/เดือน สูงผิดปกติ ไม่เก็บ ถามหนี้ตามปกติ")
+                    return None
+            except Exception as _e:
+                print("[R202 DEBT ERROR] " + str(_e)[:80])
+            return out
+
+        _R202_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r202(self, user_message, user_id, referral=None, platform="facebook",
+                          page_id="", brand="", sheet_tab="", gender=""):
+            msg = user_message
+            try:
+                msg = _r202_clean(user_message)
+                if msg != user_message:
+                    print(f"[R202 KA] {_mask(str(user_id))} ตัดคำลงท้าย ka/krub หลังตัวเลข")
+                skey = (str(page_id) + ":" + str(user_id)) if page_id else str(user_id)
+                _R202_TL.income = _r200_income_n((_lead_states.get(skey) or {}).get("data") or {})
+            except Exception as _e:
+                print("[R202 PRE ERROR] " + str(_e)[:80])
+            try:
+                return _R202_BASE_PROCESS(self, msg, user_id, referral=referral, platform=platform,
+                                          page_id=page_id, brand=brand, sheet_tab=sheet_tab, gender=gender)
+            finally:
+                _R202_TL.income = 0
+
+        CalmBotEngine.process = _process_r202
+        print("[R202] '24,000 ka' = 24,000 ไม่ใช่ 24 ล้าน · ยอดผ่อนไม่รวมรายได้/ไม่เก็บยอดเกิน 150,000")
+    except Exception as _e:
+        print("[R202 INSTALL ERROR] " + str(_e))
+
+
+def _r202_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R202" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R202P"
+    sk = P + ":" + tag
+    try:
+        if which == "keep":
+            return (_r202_clean("30k") == "30k" and _r202_clean("25K ค่ะ") == "25K ค่ะ"
+                    and _r202_clean("24000 karaoke") == "24000 karaoke"
+                    and _r202_clean("ประจำ, 24,000 krub") == "ประจำ, 24,000"
+                    and _r200_late_debt("ผ่อนรถ 8,500") == 8500
+                    and _r200_late_debt("รถ 12,000 บัตร 5,000") == 17000)
+        if which == "huge":
+            return _r200_late_debt("- อายุ 48\n- รถ 120,000\n- บ้าน 145,000\n- บัตร 100,000\n- กยศ 90,000") is None
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        chats = {
+            "ka": ("ซื้อปล่อยเช่า", "ประจำ, 24,000 ka"),
+            "late_ka": ("ซื้อปล่อยเช่า", "ชำระล่าช้า 2-3 เดือน ทำได้ไหมคะ", "ประจำ, 24,000 ka",
+                        "1) 15,000-24,000 ka"),
+            "list": ("อยู่เอง", "ย่านรามอินทรา", "75000",
+                     "1.ปู\n2.75000\n3. บ้าน 5300\n    บัตรเครดิต 50000"),
+        }
+        try:
+            for t in chats[which]:
+                eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "ka":
+                return _r200_income_n(d) == 24000
+            if which == "late_ka":
+                return 15000 <= _r200_income_n(d) <= 24000
+            return d.get("debt_baht") == 55300
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R202 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RX1", "24,000 ka ไม่ใช่ 24 ล้าน (r202)", "_r202_selftest", ("ka",), ("truthy", ""),
+         "log จริง 15 ธ.ค.: 'ประจำ, 24,000 ka' -> รายได้ 24,000 (เดิมอ่าน 24 ล้าน แล้วไม่เก็บ)"),
+        ("RX2", "24,000 ka ไม่ใช่ 24 ล้าน (r202)", "_r202_selftest", ("late_ka",), ("truthy", ""),
+         "เล่นแชทจริงทั้งเส้น: ถามเรื่องชำระล่าช้าก่อน แล้วตอบรายได้ '… ka' 2 ครั้ง ต้องเก็บรายได้ได้"),
+        ("RX3", "ยอดผ่อนไม่รวมรายได้ (r202)", "_r202_selftest", ("list",), ("truthy", ""),
+         "log จริง 15 ธ.ค.: ตอบเป็นข้อ มีรายได้ 75,000 ปน -> ยอดผ่อน 55,300 (เดิม 130,300)"),
+        ("RX4", "ยอดผ่อนสูงผิดปกติ (r202)", "_r202_selftest", ("huge",), ("truthy", ""),
+         "log จริง 14 ธ.ค.: ฟอร์มยาวรวมได้ 455,000/เดือน -> ไม่เก็บเป็นยอดผ่อน"),
+        ("RX5", "24,000 ka ไม่ใช่ 24 ล้าน (r202)", "_r202_selftest", ("keep",), ("truthy", ""),
+         "'30k' '25K ค่ะ' 'ผ่อนรถ 8,500' ต้องอ่านเหมือนเดิม"),
+    ])
+    print("[R202] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R202 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
