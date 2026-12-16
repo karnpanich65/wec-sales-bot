@@ -19861,6 +19861,117 @@ except Exception as _e:
     print("[R202 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r203 · 17 ธ.ค. 2569 (Growth Loop) — "อยากได้เงินเหลือ 1 แสน" ถูกเก็บเป็นรายได้ 100,000
+# อาการ (log 16 ธ.ค. 08:16 UTC · เพจ …793 · เคส 29590624…): บอทถามรายได้ ลูกค้าตอบ 'แต่อยากได้เงินเหลือ1แสนค่ะ'
+#   -> [R125 RANGE] 100000 -> ป้าย "ผ่านเกณฑ์รายได้" -> [R147] N2 รายได้ 100000 แจกเซล · จริง 25,000 (ลูกค้าพิมพ์ 'รายได้รวม25000' หลังเคสจบ)
+#   r199 รู้จักแค่ ส่วนต่าง/เงินทอน/เงินคืน ไม่รู้จัก 'เงินเหลือ/เหลือเงิน/เงินก้อน'
+# แก้: คำอยากได้ (อยาก…/ต้องการ) + เงินเหลือ/เหลือเงิน/เงินก้อน + ตัวเลขตามหลัง + ไม่มีคำบอกรายได้ = ไม่อ่านเป็นรายได้ (ถามรายได้ต่อตามเดิม)
+#   'หักค่าใช้จ่ายแล้วเงินเหลือ 25,000' / 'รายได้ 40,000 อยากได้เงินเหลือ 1 แสน' อ่านเหมือนเดิม · log [R203 SKIP]
+# ไม่แตะ: ถ้อยคำ · เกรด · กฎแจก · ชีต
+# ปิด: R203_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ bc186f7 (r202)
+# ======================================================================
+_R203_OFF = os.environ.get("R203_OFF", "") == "1"
+_R203_RX = re.compile(r"(?:อยาก|ต้องการ).{0,25}?(?:เงิน\s*เหลือ|เหลือ\s*เงิน|เงิน\s*ก้อน)")
+_R203_LAST = {"m": None}
+
+
+def _r203_skip(msg):
+    """True = ลูกค้าบอกเงินก้อนที่อยากได้ ไม่ใช่รายได้ต่อเดือน"""
+    try:
+        t = str(msg if msg is not None else "")
+        mt = _R203_RX.search(t) if t else None
+        if not mt or _R199_RX_INC.search(t) or re.search(r"หัก|ใช้จ่าย", t):
+            return False
+        # ตัวเลขต้องตามหลังคำเงินก้อน และไม่มีตัวเลขอื่นมาก่อน ('45000 ครับ อยากได้เงินเหลือ 1 แสน' = รายได้ อ่านเหมือนเดิม)
+        if (re.search(r"[0-9๐-๙]|หมื่น|แสน|ล้าน", t[mt.end():mt.end() + 14])
+                and not re.search(r"[0-9๐-๙]|หมื่น|แสน", t[:mt.end()])):
+            if _R203_LAST["m"] != t:                # log ครั้งเดียวต่อข้อความ
+                _R203_LAST["m"] = t
+                print(f"[R203 SKIP] เงินที่อยากได้ ไม่ใช่รายได้: '{t[:40]}'")
+            return True
+    except Exception as _e:
+        print("[R203 CHECK ERROR] " + str(_e)[:80])
+    return False
+
+
+if not _R203_OFF:
+    try:
+        _R203_BASE_PARSE = _bl9._parse_income
+        _R203_BASE_RANGE = _bl9._income_range
+
+        def _r203_parse_income(msg):
+            return None if _r203_skip(msg) else _R203_BASE_PARSE(msg)
+
+        def _r203_income_range(msg):
+            return None if _r203_skip(msg) else _R203_BASE_RANGE(msg)
+
+        _bl9._parse_income = _r203_parse_income
+        _bl9._income_range = _r203_income_range
+        globals()["_parse_income"] = _r203_parse_income
+        globals()["_income_range"] = _r203_income_range
+        print("[R203] 'อยากได้เงินเหลือ 1 แสน' ไม่เก็บเป็นรายได้")
+    except Exception as _e:
+        print("[R203 INSTALL ERROR] " + str(_e))
+
+
+def _r203_selftest(which):
+    """อ่านรายได้ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R203" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R203P"
+    sk = P + ":" + tag
+    try:
+        pi = _bl9._parse_income
+        if which == "real":                    # log จริง 16 ธ.ค. 08:16 + 08:19 UTC
+            return (not pi("แต่อยากได้เงินเหลือ1แสนค่ะ")
+                    and not pi("อยากได้คอนโดเงินเหลือ1แสนค่ะ")
+                    and not pi("ต้องการเงินก้อน 300,000"))
+        if which == "keep":                    # ของจริงต้องอ่านเหมือนเดิม
+            return (pi("หักค่าใช้จ่ายแล้วเงินเหลือ 25000") == 25000
+                    and pi("เงินเหลือ 25000 ค่ะ") == 25000
+                    and pi("รายได้ 40,000 อยากได้เงินเหลือ 1 แสน") == _R203_BASE_PARSE("รายได้ 40,000 อยากได้เงินเหลือ 1 แสน")
+                    and pi("45000 ครับ อยากได้เงินก้อนด้วย") == 45000
+                    and pi("รายได้รวม25000") == 25000
+                    and pi("1 แสน") == 100000)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        try:
+            for t in ("สอบถาม", "อยู่เอง", "แต่อยากได้เงินเหลือ1แสนค่ะ"):
+                eng.process(t, tag, page_id=P)
+            if _r200_income_n((_lead_states.get(sk) or {}).get("data") or {}):
+                return False
+            eng.process("รายได้รวม25000", tag, page_id=P)      # บอกรายได้จริงทีหลัง ต้องเก็บได้
+            return _r200_income_n((_lead_states.get(sk) or {}).get("data") or {}) == 25000
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R203 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RY1", "เงินที่อยากได้ไม่ใช่รายได้ (r203)", "_r203_selftest", ("real",), ("truthy", ""),
+         "log จริง 16 ธ.ค.: 'แต่อยากได้เงินเหลือ1แสนค่ะ' เคยเก็บเป็นรายได้ 100,000 แล้วแจกเซล"),
+        ("RY2", "เงินที่อยากได้ไม่ใช่รายได้ (r203)", "_r203_selftest", ("keep",), ("truthy", ""),
+         "'หักค่าใช้จ่ายแล้วเงินเหลือ 25000' / 'รายได้รวม25000' / '1 แสน' ต้องอ่านเหมือนเดิม"),
+        ("RY3", "เงินที่อยากได้ไม่ใช่รายได้ (r203)", "_r203_selftest", ("engine",), ("truthy", ""),
+         "เล่นแชทจริงทั้งเส้น: อยากได้เงินเหลือ 1 แสน -> ไม่เก็บ · แล้ว 'รายได้รวม25000' -> เก็บ 25,000"),
+    ])
+    print("[R203] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R203 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
