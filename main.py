@@ -19972,6 +19972,200 @@ except Exception as _e:
     print("[R203 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r204 · 18 ธ.ค. 2569 (Growth Loop) — "25,000 26,000" ถูกอ่านเป็นรายได้ 2,500,026 แล้วบอทบอกวงเงิน 203.6-232.7 ล้าน
+# อาการ (log 17 ธ.ค. UTC · เพจ …209):
+#   (ก) 04:06 เคส 30722360… '…รายได้ราวๆ 25,000 26…' -> ตัวอ่านลบช่องว่างทิ้งก่อน เลข 2 ตัวติดกันเป็น 2500026
+#       -> 04:11 บอทส่ง 'ตอนนี้น่าจะราว 203.6-232.7 ล้าน' + เกรด A + แจกเซล
+#   (ข) เคสเดียวกัน 'มีหนี้บัตรหยุดจ่ายไป 4-5 ปี…' -> เก็บยอดผ่อน 80,000/เดือน ·
+#       10:23 เคส 29411916… 'รถ5000 shopee 10000 / บัตรค้างจ่ายยอดเต็ม…' -> เก็บยอดผ่อน 135,000/เดือน (รายได้ 25,000)
+#   (ค) 04:14 เคส 40852045… 'ขอรายละเอียดการคืน 8 แสนบาทครับ' -> ป้าย "ผ่านเกณฑ์รายได้" (r199 รู้จักแค่ 'เงินคืน')
+# แก้:
+#   (ก) จำนวนเงิน (4 หลักขึ้นไป) แล้วเว้นวรรคตามด้วยเลข = คนละตัว · ตัวหลังมากกว่าไม่เกิน 2 เท่า = ช่วง (ใช้ตัวสูง กติกา r69)
+#   (ข) เลขหลังคำ ค้างจ่าย/ค้างชำระ/ยอดค้าง/หยุดจ่าย/หยุดผ่อน = ยอดหนี้ ไม่ใช่ยอดผ่อนต่อเดือน
+#       (มี 'ต่อเดือน/เดือนละ/ผ่อน' กำกับ = อ่านเหมือนเดิม) · เหลือเลขอื่น = เก็บเฉพาะเลขนั้น · ไม่เหลือ = ยังไม่รู้ยอดผ่อน ถามตามเดิม
+#   (ค) 'การคืน/ได้คืน/คืนเงิน' + ตัวเลข ไม่มีคำบอกรายได้ = ไม่อ่านเป็นรายได้
+# ไม่แตะ: ถ้อยคำ · เกณฑ์เกรด · สูตรวงเงิน · กฎแจก · ชีต
+# ปิด: R204_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 1bba271 (r203)
+# ======================================================================
+_R204_OFF = os.environ.get("R204_OFF", "") == "1"
+_R204_AMT = r"(?:\d{1,3}(?:,\d{3})+|\d{4,7})"
+_R204_RX_GLUE = re.compile(r"(?<![\d,])(" + _R204_AMT + r")(?![\d,])\s+(?=(\d[\d,]*))")
+_R204_RX_OWED = re.compile(r"ค้าง\s*จ่าย|ค้าง\s*ชำระ|ยอด\s*(?:ที่\s*)?ค้าง|(?:หยุด|เลิก)\s*(?:จ่าย|ผ่อน|ชำระ|ส่ง)")
+_R204_RX_STOP = re.compile(r"ผ่อน|เดือนละ|งวด|รถ|บ้าน|คอนโด|สินเชื่อ|\n")
+_R204_RX_NUM = re.compile(r"(?<![\d,.])(?:" + _R204_AMT + r"(?![\d,])|\d+(?:\.\d+)?\s*(?:พัน|หมื่น|แสน|ล้าน|k(?![a-z])))"
+                          r"(?!\s*(?:บาท)?\s*(?:/|ต่อ)\s*(?:เดือน|ด))", re.I)
+_R204_RX_BACK = re.compile(r"(?:การ|ได้|รับ)\s*คืน(?!ละ)|คืน\s*เงิน")
+_R204_LAST = {"m": None}
+
+
+def _r204_log(kind, msg):
+    if _R204_LAST["m"] != (kind, msg):              # log ครั้งเดียวต่อข้อความ
+        _R204_LAST["m"] = (kind, msg)
+        print(f"[R204 {kind}] '{str(msg)[:40]}'")
+
+
+def _r204_split(msg):
+    """'25,000 26,000' -> '25,000-26,000' · '25,000 2 ปี' -> '25,000 · 2 ปี' (กันเลขติดกันตอนลบช่องว่าง)"""
+    try:
+        if not isinstance(msg, str):
+            return msg
+
+        def _f(mt):
+            a, nxt = mt.group(1), mt.group(2)
+            if re.fullmatch(_R204_AMT, nxt) and nxt[0] != "0":
+                x, y = int(a.replace(",", "")), int(nxt.replace(",", ""))
+                if x < y <= x * 2:
+                    return a + "-"
+            return a + " · "
+
+        out = _R204_RX_GLUE.sub(_f, msg)
+        if out != msg:
+            _r204_log("SPLIT", msg)
+        return out
+    except Exception as _e:
+        print("[R204 SPLIT ERROR] " + str(_e)[:80])
+        return msg
+
+
+def _r204_drop_owed(msg):
+    """ตัดเลขที่เป็นยอดหนี้ค้าง (ไม่ใช่ยอดผ่อนต่อเดือน) ออกก่อนอ่านยอดผ่อน"""
+    try:
+        if not isinstance(msg, str):
+            return msg
+        out, pos = [], 0
+        for mt in _R204_RX_OWED.finditer(msg):
+            if mt.start() < pos:
+                continue
+            stop = _R204_RX_STOP.search(msg, mt.end())
+            end = stop.start() if stop else len(msg)
+            out.append(msg[pos:mt.end()])
+            out.append(_R204_RX_NUM.sub(" ", msg[mt.end():end]))
+            pos = end
+        res = "".join(out) + msg[pos:]
+        if res != msg:
+            _r204_log("OWED", msg)
+        return res
+    except Exception as _e:
+        print("[R204 OWED ERROR] " + str(_e)[:80])
+        return msg
+
+
+def _r204_back(msg):
+    """True = ถามเรื่องเงินที่ได้คืน ไม่ใช่บอกรายได้"""
+    try:
+        t = str(msg if msg is not None else "")
+        mt = _R204_RX_BACK.search(t) if t else None
+        if (mt and not _R199_RX_INC.search(t) and not re.search(r"[0-9๐-๙]", t[:mt.start()])
+                and re.search(r"[0-9๐-๙]|หมื่น|แสน|ล้าน", t[mt.end():mt.end() + 14])):
+            _r204_log("BACK", t)
+            return True
+    except Exception as _e:
+        print("[R204 BACK ERROR] " + str(_e)[:80])
+    return False
+
+
+if not _R204_OFF:
+    try:
+        _R204_BASE_PARSE = _bl9._parse_income
+        _R204_BASE_RANGE = _bl9._income_range
+        _R204_BASE_DEBT = _bl9._parse_debt_monthly
+        _R204_BASE_LATE = _r200_late_debt
+
+        def _r204_parse_income(msg):
+            return None if _r204_back(msg) else _R204_BASE_PARSE(_r204_split(msg))
+
+        def _r204_income_range(msg):
+            return None if _r204_back(msg) else _R204_BASE_RANGE(_r204_split(msg))
+
+        def _r204_parse_debt(msg, *a, **k):
+            return _R204_BASE_DEBT(_r204_drop_owed(msg), *a, **k)
+
+        def _r200_late_debt(msg):
+            return _R204_BASE_LATE(_r204_drop_owed(msg))
+
+        _bl9._parse_income = _r204_parse_income
+        _bl9._income_range = _r204_income_range
+        _bl9._parse_debt_monthly = _r204_parse_debt
+        globals()["_parse_income"] = _r204_parse_income
+        globals()["_income_range"] = _r204_income_range
+        globals()["_parse_debt_monthly"] = _r204_parse_debt
+        print("[R204] '25,000 26,000' = ช่วง ไม่ใช่ 2.5 ล้าน · ยอดหนี้ค้างไม่ใช่ยอดผ่อน · 'การคืน 8 แสน' ไม่ใช่รายได้")
+    except Exception as _e:
+        print("[R204 INSTALL ERROR] " + str(_e))
+
+
+def _r204_selftest(which):
+    """อ่านตัวเลข + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R204" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R204P"
+    sk = P + ":" + tag
+    try:
+        pi, pd = _bl9._parse_income, _bl9._parse_debt_monthly
+        if which == "back":                    # log จริง 17 ธ.ค. 04:14 UTC
+            return (not pi("ขอรายละเอียดการคืน 8 แสนบาทครับ")
+                    and pi("รายได้ 45,000 ได้คืน 8 แสนจริงไหม") == _R204_BASE_PARSE("รายได้ 45,000 ได้คืน 8 แสนจริงไหม")
+                    and not pi("คืนเงิน 800,000 จริงไหม")
+                    and pi("45000 ครับ ได้คืน 8 แสนไหม") == _R204_BASE_PARSE("45000 ครับ ได้คืน 8 แสนไหม"))
+        if which == "keep":                    # ของเดิมต้องอ่านเหมือนเดิม
+            return (pi("25 000") == 25000 and pi("25,000-30,000") == 30000
+                    and pi("เงินเดือน 18900  อายุ 62") == 18900
+                    and pi("25,000 2 ปี") == 25000 and pi("30,000 0812345678") == 30000
+                    and pd("ผ่อนรถ 8,000 บัตร 3,000") == 11000
+                    and pd("ค้างชำระ 2 งวด ผ่อนรถ 8,000") == 8000
+                    and pd("บัตรค้างจ่าย 50,000 รถ 8,000") == 8000
+                    and pd("ค้างจ่าย ผ่อนเดือนละ 5,000") == 5000
+                    and pd("บัตรค้างจ่าย 3,500 บาทต่อเดือน") == 3500)
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        chats = {                              # ท้ายประโยคเติมให้ตรงกับยอดใน log (log ตัดที่ 40 ตัวอักษร)
+            "glue": ("สนใจลงทุนคอนโดปล่อยเช่า", "ทำงานประจำครับรายได้รายได้ราวๆ 25,000 26,000",
+                     "มีหนี้บัตรหยุดจ่ายไปเป็นเวลา4-5ปีครับหนี้ประมาณ 80,000", "45ปีครับ"),
+            "owed": ("เพื่อลงทุนปล่อยเช่า", "ทำงานประจำ รายได้เดือนละ25000",
+                     "รถ5000 shopee 10000\nบัตรค้างจ่ายยอดเต็มอยู่ 120000"),
+        }
+        try:
+            said = ""
+            for t in chats[which]:
+                r = eng.process(t, tag, page_id=P)
+                said += str(r[0] if isinstance(r, tuple) else r)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "glue":
+                big = [x for x in re.findall(r"(\d+(?:\.\d+)?)\s*ล้าน", said) if float(x) > 20]
+                return _r200_income_n(d) == 26000 and not d.get("debt_baht") and not big
+            return _r200_income_n(d) == 25000 and d.get("debt_baht") == 15000
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R204 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RZ1", "เลข 2 ตัวเว้นวรรคไม่ติดกัน (r204)", "_r204_selftest", ("glue",), ("truthy", ""),
+         "log จริง 17 ธ.ค.: '25,000 26,000' -> 26,000 (เดิม 2,500,026 แล้วบอกวงเงิน 203-232 ล้าน)"),
+        ("RZ2", "ยอดหนี้ค้างไม่ใช่ยอดผ่อน (r204)", "_r204_selftest", ("owed",), ("truthy", ""),
+         "log จริง 17 ธ.ค.: 'รถ5000 shopee 10000 / บัตรค้างจ่าย…' -> ผ่อน 15,000 (เดิม 135,000)"),
+        ("RZ3", "เงินที่ได้คืนไม่ใช่รายได้ (r204)", "_r204_selftest", ("back",), ("truthy", ""),
+         "log จริง 17 ธ.ค.: 'ขอรายละเอียดการคืน 8 แสนบาทครับ' ต้องไม่เก็บเป็นรายได้"),
+        ("RZ4", "อ่านตัวเลขเหมือนเดิม (r204)", "_r204_selftest", ("keep",), ("truthy", ""),
+         "'25 000' / ช่วงขีด / 'ผ่อนรถ 8,000 บัตร 3,000' / 'ค้างจ่าย ผ่อนเดือนละ 5,000' อ่านเหมือนเดิม"),
+    ])
+    print("[R204] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R204 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
