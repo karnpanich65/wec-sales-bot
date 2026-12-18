@@ -20166,6 +20166,140 @@ except Exception as _e:
     print("[R204 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r205 — 19 ธ.ค. 69 (Growth Loop) · ยอดหนี้รวมที่ไม่ได้ถามไม่เก็บเป็นยอดผ่อน + '555' (หัวเราะ) ไม่ใช่ตัวเลขแก้
+# อาการ (log 18 ธ.ค.):
+#  (ก) 13:27 UTC เพจ …793 เคส 41092798… 'บัตรเครดิต50,000สินเชื่อเงินสดประมาณ130,…' (ยอดหนี้รวม)
+#      -> [CATCH DEBT] เก็บยอดผ่อน 180,000/เดือน (ตัวกัน r202 150,000 ใช้แค่ทาง DEBT LATE) -> บอททวน 'ผ่อน 180,000'
+#      -> ลูกค้า 'คิอไรคะผ่อนเดือนละ180,000' / 'งง' -> เกรด X -> 'ขอดูข้อมูลไปก่อน' หลุด
+#  (ข) 08:19 UTC เพจ …209 เคส 29413694… บอททวน 'รายได้ 31,000 ผ่อน 30,000' -> ลูกค้า 'ตรงค่ะ 555'
+#      -> [R163] อ่าน 555 เป็นยอดผ่อนใหม่ -> 'ผ่อน 555 ไม่ติดแล้ว' -> เกรด A แจกเซล (ผ่อนจริง 30,000)
+# แก้: (ก) เก็บยอดผ่อนตอนที่ไม่ได้ถามหนี้ (awaiting != debt) แล้วยอดเกิน 150,000/เดือน = ไม่เก็บ ถามหนี้ตามปกติ (กติกาเดียวกับ r202)
+#      (ข) ตอนรอคำตอบทวนตัวเลข (r163) ข้อความมีคำ ตรง/ใช่/ถูก/ไม่ใช่… + '555…' ลอยๆ -> ตัด 555 ออกก่อนอ่าน
+# ไม่แตะ: ถ้อยคำ · เกรด · กฎแจก · ชีต
+# ปิด: R205_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ fcc7631 (r204)
+# ======================================================================
+_R205_OFF = os.environ.get("R205_OFF", "") == "1"
+_R205_DEBT_MAX = 150000
+_R205_RX_LAUGH = re.compile(r"(?<![\d,.])5{3,}(?![\d,.])")
+_R205_RX_ANS = re.compile(r"ตรง|ใช่|ถูก|โอเค|ok|yes|แม่น|ผิด", re.I)
+
+
+def _r205_unlaugh(msg):
+    """'ตรงค่ะ 555' -> 'ตรงค่ะ' (555 = หัวเราะ) · '555' ลอยๆ / '5,555' / 'ผ่อน 5555' ไม่แตะ"""
+    try:
+        if not isinstance(msg, str) or not _R205_RX_LAUGH.search(msg):
+            return msg
+        rest = _R205_RX_LAUGH.sub(" ", msg)
+        if not _R205_RX_ANS.search(rest) or re.search(r"ผ่อน|หนี้|รายได้|เงินเดือน|บาท", rest):
+            return msg
+        return re.sub(r"\s+", " ", rest).strip()
+    except Exception as _e:
+        print("[R205 LAUGH ERROR] " + str(_e)[:80])
+        return msg
+
+
+if not _R205_OFF:
+    try:
+        _R205_BASE_CAPTURE = CalmBotEngine._capture
+
+        def _r205_capture(self, state, field, msg, *a, **k):
+            try:
+                if field == "debt" and (state or {}).get("awaiting") != "debt":
+                    v = _bl9._parse_debt_monthly(str(msg or ""))
+                    if v and int(v) > _R205_DEBT_MAX:
+                        print(f"[R205 DEBT SKIP] ยอด {int(v):,}/เดือน จากข้อความที่ไม่ได้ถาม สูงผิดปกติ ไม่เก็บ "
+                              f"'{str(msg)[:40]}'")
+                        return None
+            except Exception as _e:
+                print("[R205 CAPTURE ERROR] " + str(_e)[:80])
+            return _R205_BASE_CAPTURE(self, state, field, msg, *a, **k)
+
+        CalmBotEngine._capture = _r205_capture
+
+        _R205_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r205(self, user_message, user_id, referral=None, platform="facebook",
+                          page_id="", brand="", sheet_tab="", gender=""):
+            msg = user_message
+            try:
+                skey = (str(page_id) + ":" + str(user_id)) if page_id else str(user_id)
+                st = _lead_states.get(skey) or {}
+                if st.get("r163_pending"):
+                    msg = _r205_unlaugh(user_message)
+                    if msg != user_message:
+                        print(f"[R205 LAUGH] {_mask(str(user_id))} ตัด 555 ออกก่อนอ่านคำตอบทวนตัวเลข")
+            except Exception as _e:
+                print("[R205 PRE ERROR] " + str(_e)[:80])
+                msg = user_message
+            return _R205_BASE_PROCESS(self, msg, user_id, referral=referral, platform=platform,
+                                      page_id=page_id, brand=brand, sheet_tab=sheet_tab, gender=gender)
+
+        CalmBotEngine.process = _process_r205
+        print("[R205] ยอดหนี้ที่ไม่ได้ถามเกิน 150,000/เดือน ไม่เก็บ · 'ตรงค่ะ 555' = ยืนยัน ไม่ใช่ผ่อน 555")
+    except Exception as _e:
+        print("[R205 INSTALL ERROR] " + str(_e))
+
+
+def _r205_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R205" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R205P"
+    sk = P + ":" + tag
+    try:
+        if which == "keep":                    # ของเดิมต้องเหมือนเดิม
+            u = _r205_unlaugh
+            return (u("555") == "555" and u("5,555 ค่ะ") == "5,555 ค่ะ" and u("ผ่อน 5555 ค่ะ ตรง") == "ผ่อน 5555 ค่ะ ตรง"
+                    and u("ตรงค่ะ 555") == "ตรงค่ะ" and u("ใช่ครับ5555") == "ใช่ครับ"
+                    and u("สนใจค่ะ 555") == "สนใจค่ะ 555" and u("ตรง 55,555") == "ตรง 55,555")
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        chats = {                              # ท้ายประโยคเติมให้ได้ยอดเดียวกับ log (log ตัดที่ 40 ตัวอักษร)
+            "owed": ("เครดิตเสียทำได้มั้ยคะ", "ตอนนี้จ่ายเลท โดนทวงถามมานานกว่า5เดือนแล้วค่ะ",
+                     "บัตรเครดิต50,000สินเชื่อเงินสดประมาณ130,000ค่ะ"),
+            "laugh": ("สนใจลงทุนคอนโดปล่อยเช่า", "ประจำ 31,000 ค่ะ",
+                      "ไม่มีบ้านรถ มีแต่สินเชื่อ เดือนละประมาณ 30,000 ค่ะ", "ตรงค่ะ 555"),
+        }
+        try:
+            said = ""
+            for t in chats[which]:
+                r = eng.process(t, tag, page_id=P)
+                said += str(r[0] if isinstance(r, tuple) else r)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "owed":
+                return not d.get("debt_baht") and "180,000" not in said
+            return d.get("debt_baht") == 30000
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R205 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RA1", "ยอดหนี้รวมที่ไม่ได้ถามไม่ใช่ยอดผ่อน (r205)", "_r205_selftest", ("owed",), ("truthy", ""),
+         "log จริง 18 ธ.ค.: 'บัตรเครดิต50,000สินเชื่อเงินสด…130,…' -> ไม่เก็บ (เดิมผ่อน 180,000/เดือน ลูกค้างงแล้วหลุด)"),
+        ("RA2", "'ตรงค่ะ 555' = ยืนยัน (r205)", "_r205_selftest", ("laugh",), ("truthy", ""),
+         "log จริง 18 ธ.ค.: ทวน 'ผ่อน 30,000' -> 'ตรงค่ะ 555' ต้องคงผ่อน 30,000 (เดิมเปลี่ยนเป็น 555 แล้วเกรด A)"),
+        ("RA3", "ตัด 555 เฉพาะหัวเราะ (r205)", "_r205_selftest", ("keep",), ("truthy", ""),
+         "'555' ลอยๆ / '5,555' / 'ผ่อน 5555' / 'ตรง 55,555' ต้องไม่แตะ"),
+    ])
+    print("[R205] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R205 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
