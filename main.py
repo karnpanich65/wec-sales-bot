@@ -20300,6 +20300,137 @@ except Exception as _e:
     print("[R205 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r206 — 20 ธ.ค. 69 (Growth Loop) · ลอกตัวเลือก 'รายได้' มาตอบตอนถามหนี้ ไม่เก็บเป็นยอดผ่อน + ลูกค้าแก้ยอดผ่อนเองหลังบอทบอกวงเงิน
+# อาการ (log 19 ธ.ค.):
+#  (ก) 10:10 UTC เพจ …793 เคส 29530205… บอทถามหนี้ -> ลูกค้าตอบ '3) 40,000-60,000 ค่ะ' (ลอกข้อ 3 ของตัวเลือกรายได้ที่บอทเคยส่ง)
+#      -> เก็บยอดผ่อน 50,000/เดือน -> [HIGH BURDEN] -> บอทบอก 'ภาระกินวงเงินจนแทบไม่เหลือ' + ถามผู้กู้ร่วม
+#  (ข) 10:13 UTC ลูกค้าพิมพ์แก้เอง 'รายได้60000 ยอดผ่อนประมาน10000นิดๆค่ะ' -> [R156] ไม่เขียนทับ -> ชีตยังเป็นผ่อน 50,000 แล้วลูกค้าเงียบ
+# แก้: (ก) ตอนเก็บช่องหนี้ ข้อความที่เป็น 'เลขข้อ + ช่วงรายได้ตรงตัวเลือกรายได้ข้อเดียวกัน' และไม่มีคำหนี้ = ไม่เก็บ (ถามหนี้ตามเดิม)
+#      (ข) ข้อความที่มีทั้งคำรายได้และคำผ่อน + ยอดผ่อนต่างจากที่เก็บไว้ (ไม่เกิน 150,000) -> อ่านใหม่ด้วยตัวแก้ตัวเลขของ r163 (คิดธงภาระใหม่)
+# ไม่แตะ: ถ้อยคำ · เกรด · กฎแจก · ชีต
+# ปิด: R206_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ a746a08 (r205)
+# ======================================================================
+_R206_OFF = os.environ.get("R206_OFF", "") == "1"
+_R206_INC_OPTS = {"1": "15000-24000", "2": "25000-40000", "3": "40000-60000", "4": "60000ขึ้นไป"}
+_R206_RX_OPT = re.compile(r"^\s*(?:ข้อ\s*)?([1-4])\s*[\).:]\s*(.+?)\s*(?:นะคะ|นะครับ|ค่ะ|คะ|ครับ|คับ|จ้า|จ้ะ)?\s*$", re.S)
+_R206_RX_DEBTW = re.compile(r"ผ่อน|หนี้|ภาระ|ค่างวด|บัตร|สินเชื่อ|รถ|บ้าน")
+_R206_RX_INCW = re.compile(r"เงินเดือน|รายได้|รายรับ")
+
+
+def _r206_is_income_opt(msg):
+    """'3) 40,000-60,000 ค่ะ' = ลอกตัวเลือกรายได้ข้อ 3 -> True · '3) 5,000-15,000' (ตัวเลือกหนี้) / 'ผ่อน 40,000-60,000' -> False"""
+    try:
+        m_ = _R206_RX_OPT.match(str(msg or ""))
+        if not m_ or _R206_RX_DEBTW.search(str(msg)):
+            return False
+        body = re.sub(r"[\s,]", "", m_.group(2))
+        return body == _R206_INC_OPTS.get(m_.group(1))
+    except Exception as _e:
+        print("[R206 OPT ERROR] " + str(_e)[:80])
+        return False
+
+
+if not _R206_OFF:
+    try:
+        _R206_BASE_CAPTURE = CalmBotEngine._capture
+
+        def _r206_capture(self, state, field, msg, *a, **k):
+            try:
+                if field == "debt" and _r206_is_income_opt(msg):
+                    print(f"[R206 OPT SKIP] ตอบช่องหนี้ด้วยตัวเลือกรายได้ '{str(msg)[:40]}' ไม่เก็บเป็นยอดผ่อน")
+                    return None
+            except Exception as _e:
+                print("[R206 CAPTURE ERROR] " + str(_e)[:80])
+            return _R206_BASE_CAPTURE(self, state, field, msg, *a, **k)
+
+        CalmBotEngine._capture = _r206_capture
+
+        _R206_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r206(self, user_message, user_id, referral=None, platform="facebook",
+                          page_id="", brand="", sheet_tab="", gender=""):
+            try:
+                msg = str(user_message or "")
+                skey = (str(page_id) + ":" + str(user_id)) if page_id else str(user_id)
+                st = _lead_states.get(skey) or {}
+                d = st.get("data") or {}
+                if (st and not st.get("r163_pending") and d.get("debt_baht") is not None
+                        and _R206_RX_INCW.search(msg) and re.search(r"ผ่อน", msg)):
+                    v = _bl9._parse_debt_monthly(msg)
+                    old = int(d.get("debt_baht") or 0)
+                    if v is not None and 0 <= int(v) <= _R205_DEBT_MAX and int(v) != old:
+                        if _r163_apply_fix(self, st, msg):
+                            print(f"[R206 FIX] {_mask(str(user_id))} ลูกค้าแก้ยอดผ่อนเอง {old:,} -> "
+                                  f"{_r163_debt_of(st.get('data') or {}):,}")
+            except Exception as _e:
+                print("[R206 PRE ERROR] " + str(_e)[:80])
+            return _R206_BASE_PROCESS(self, user_message, user_id, referral=referral, platform=platform,
+                                      page_id=page_id, brand=brand, sheet_tab=sheet_tab, gender=gender)
+
+        CalmBotEngine.process = _process_r206
+        print("[R206] ลอกตัวเลือกรายได้มาตอบช่องหนี้ไม่เก็บเป็นยอดผ่อน · ลูกค้าแก้ 'รายได้ X ผ่อน Y' เองอ่านใหม่")
+    except Exception as _e:
+        print("[R206 INSTALL ERROR] " + str(_e))
+
+
+def _r206_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R206" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R206P"
+    sk = P + ":" + tag
+    try:
+        if which == "keep":                    # ของเดิมต้องเหมือนเดิม
+            f = _r206_is_income_opt
+            return (f("3) 40,000-60,000 ค่ะ") and f("ข้อ 4) 60,000 ขึ้นไปค่ะ")
+                    and not f("3) 5,000-15,000") and not f("40,000-60,000") and not f("ผ่อน 3) 40,000-60,000")
+                    and not f("2) 40,000-60,000") and not f("4) 15,000 ขึ้นไป"))
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        chats = {
+            "opt": ("สนใจรายละเอียด", "ซื้อไว้ปล่อยเช่าค่ะ", "ประจำ 40000", "3) 40,000-60,000 ค่ะ"),
+            "fix": ("สนใจรายละเอียด", "ซื้อไว้ปล่อยเช่าค่ะ", "ประจำ 60000", "ผ่อนรวม 50,000 ค่ะ", "ไม่มีค่ะ",
+                    "34ปีค่ะ", "รายได้60000\nยอดผ่อนประมาน10000นิดๆค่ะ"),
+        }
+        try:
+            said = ""
+            for t in chats[which]:
+                r = eng.process(t, tag, page_id=P)
+                said += str(r[0] if isinstance(r, tuple) else r)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "opt":
+                return d.get("debt_baht") in (None, 0) and "50,000" not in said and not d.get("high_burden")
+            return d.get("debt_baht") == 10000 and not d.get("high_burden")
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R206 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RB1", "ลอกตัวเลือกรายได้มาตอบช่องหนี้ไม่ใช่ยอดผ่อน (r206)", "_r206_selftest", ("opt",), ("truthy", ""),
+         "log จริง 19 ธ.ค.: ถามหนี้ -> '3) 40,000-60,000 ค่ะ' ต้องไม่เก็บ (เดิมผ่อน 50,000 + บอกภาระกินวงเงินหมด)"),
+        ("RB2", "ลูกค้าแก้ 'รายได้ X ผ่อน Y' เองหลังบอทบอกวงเงิน (r206)", "_r206_selftest", ("fix",), ("truthy", ""),
+         "log จริง 19 ธ.ค.: 'รายได้60000 ยอดผ่อนประมาน10000นิดๆค่ะ' ต้องได้ผ่อน 10,000 (เดิมค้าง 50,000)"),
+        ("RB3", "ตัวเลือกหนี้/ช่วงลอยๆ อ่านเหมือนเดิม (r206)", "_r206_selftest", ("keep",), ("truthy", ""),
+         "'3) 5,000-15,000' / '40,000-60,000' ไม่มีเลขข้อ / เลขข้อไม่ตรง ต้องไม่แตะ"),
+    ])
+    print("[R206] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R206 EXAM ERROR] " + str(_e))
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
