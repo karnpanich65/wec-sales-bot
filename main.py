@@ -20431,6 +20431,117 @@ try:
 except Exception as _e:
     print("[R206 EXAM ERROR] " + str(_e))
 
+# ======================================================================
+# r207 — 21 ธ.ค. 69 (Growth Loop) · ลูกค้าแจกแจงยอดผ่อน + บอก 'รวม' มาด้วย ไม่บวกซ้ำ
+# อาการ (log จริง):
+#  (ก) 19 ธ.ค. 09:42 UTC เพจ …209 เคส 29794720… 'มีผ่อน 1900บาท กับ 800 บาท รวมผ่อน 2700'
+#      -> [R200 DEBT LATE] 5,400/เดือน (1,900+800+2,700 = นับยอดรวมซ้ำ 2 เท่า) -> บอทแจ้งวงเงินจากภาระ 5,400 + ชีตผ่อน 5,400
+#  (ข) ทดลองตัวอ่านเดิม: 'บ้าน 10,000 รถ 5,000 รวม 15,000' -> 30,000 ทั้งทางถามหนี้ปกติและทางตอบตามมา
+# แก้: ข้อความมีคำว่า 'รวม' + ผลที่อ่านได้ = 2 เท่าของตัวเลขตัวหนึ่ง N + ตัวเลขที่เหลือ (≥2 ตัว) บวกกันได้ N พอดี
+#      -> ใช้ N (ยอดรวมที่ลูกค้าบอก) · เงื่อนไขไม่ครบ = อ่านแบบเดิมทุกอย่าง (ไม่เดา ไม่ลดภาระถ้าไม่ชัด)
+# ไม่แตะ: ถ้อยคำ · เกรด · เกณฑ์ · กฎแจก · ชีต · ตัวแปร
+# ปิด: R207_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 1f1671c (r206)
+# ======================================================================
+_R207_OFF = os.environ.get("R207_OFF", "") == "1"
+_R207_STATS = {"fixed": 0}
+
+
+def _r207_total(msg, out):
+    """ผลอ่านยอดผ่อน out ที่นับยอดรวมซ้ำ -> คืนยอดรวม · ไม่เข้าเงื่อนไข = คืน out เดิม"""
+    try:
+        t = str(msg or "")
+        if not out or "รวม" not in t:
+            return out
+        nums = [int(n) for n in _bl9._all_amounts(t) if n and n > 0]
+        if len(nums) < 3:
+            return out
+        for i, n in enumerate(nums):
+            if n >= 500 and abs(int(out) - 2 * n) <= 1:
+                rest = nums[:i] + nums[i + 1:]
+                if len(rest) >= 2 and abs(sum(rest) - n) <= 1:
+                    _R207_STATS["fixed"] += 1
+                    print(f"[R207 TOTAL] ยอดผ่อน {int(out):,} นับยอดรวมซ้ำ -> ใช้ยอดรวมที่ลูกค้าบอก {n:,} | '{t[:40]}'")
+                    return n
+    except Exception as _e:
+        print("[R207 TOTAL ERROR] " + str(_e)[:80])
+    return out
+
+
+if not _R207_OFF:
+    try:
+        _R207_BASE_DEBT = _bl9._parse_debt_monthly
+        _R207_BASE_LATE = _r200_late_debt
+
+        def _r207_parse_debt(msg, *a, **k):
+            return _r207_total(msg, _R207_BASE_DEBT(msg, *a, **k))
+
+        def _r200_late_debt(msg):
+            return _r207_total(msg, _R207_BASE_LATE(msg))
+
+        _bl9._parse_debt_monthly = _r207_parse_debt
+        globals()["_parse_debt_monthly"] = _r207_parse_debt
+        print("[R207] แจกแจงยอดผ่อน + 'รวม X' = ใช้ X ไม่บวกยอดรวมซ้ำ")
+    except Exception as _e:
+        print("[R207 INSTALL ERROR] " + str(_e))
+
+
+def _r207_selftest(which):
+    """อ่านตัวเลข + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R207" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R207P"
+    sk = P + ":" + tag
+    try:
+        pd, lt = _bl9._parse_debt_monthly, _r200_late_debt
+        if which == "read":                    # log จริง 19 ธ.ค. + รูปแบบเดียวกัน
+            return (lt("มีผ่อน 1900บาท กับ 800 บาท รวมผ่อน 2700") == 2700
+                    and pd("บ้าน 10,000 รถ 5,000 รวม 15,000") == 15000
+                    and lt("ผ่อนรถ 8,000 บัตร 4,000 รวมเป็น 12,000 บาท") == 12000)
+        if which == "keep":                    # ไม่เข้าเงื่อนไข ต้องอ่านเหมือนเดิม
+            return (lt("ผ่อนรถ 8,500") == 8500
+                    and lt("รถ 12,000 บัตร 5,000") == 17000
+                    and pd("ผ่อนรวมประมาณ33600") == _R207_BASE_DEBT("ผ่อนรวมประมาณ33600")
+                    and lt("รถ 2 คัน รวมแล้ว 24,000 บาท เลยเดือน มิย จะเหลือ 18,000") == _R207_BASE_LATE("รถ 2 คัน รวมแล้ว 24,000 บาท เลยเดือน มิย จะเหลือ 18,000")
+                    and pd("บ้าน 10,000 รถ 6,000 รวม 15,000") == _R207_BASE_DEBT("บ้าน 10,000 รถ 6,000 รวม 15,000"))
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        chats = {
+            "chat": ("สนใจรายละเอียด", "กู้ปิดหนี้ด้วยครับ", "40000 ครับ", "มีผ่อน 1900บาท กับ 800 บาท รวมผ่อน 2700"),
+        }
+        try:
+            for t in chats[which]:
+                eng.process(t, tag, page_id=P)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return d.get("debt_baht") == 2700
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R207 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RC1", "แจกแจงยอดผ่อน + 'รวม X' ไม่บวกซ้ำ (r207)", "_r207_selftest", ("read",), ("truthy", ""),
+         "log จริง 19 ธ.ค.: 'มีผ่อน 1900บาท กับ 800 บาท รวมผ่อน 2700' ต้องได้ 2,700 (เดิม 5,400)"),
+        ("RC2", "แชทจริง: ตอบหนี้แบบแจกแจง+รวม เก็บยอดรวม (r207)", "_r207_selftest", ("chat",), ("truthy", ""),
+         "เคส 29794720… เล่นผ่าน engine ต้องได้ debt_baht 2,700"),
+        ("RC3", "ยอดที่ไม่ได้นับซ้ำ/บวกไม่ลงตัว อ่านเหมือนเดิม (r207)", "_r207_selftest", ("keep",), ("truthy", ""),
+         "'รถ 12,000 บัตร 5,000' = 17,000 · 'รวม' ที่บวกไม่ลงตัวต้องไม่แตะ"),
+    ])
+    print("[R207] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R207 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
