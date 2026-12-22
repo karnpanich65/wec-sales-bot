@@ -20701,6 +20701,173 @@ except Exception as _e:
     print("[R208 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r209 — 23 ธ.ค. 69 (Growth Loop) · ตัวเลขรายได้ไม่ถูกนับซ้ำเป็นยอดผ่อน (HARVEST) + 'สะพานควาย' สะกดเพี้ยนไม่ใช่คำด่า
+# อาการ (log จริง 22 ธ.ค.):
+#  (ก) 13:10 UTC เพจ …209 เคส 30106553… บอทรอคำตอบรายได้ ลูกค้าตอบ+ถามพ่วง
+#      '33,600฿/เดือน++ เบี้ยเลี้ยง++ คอมมิชชัน แต่เครดิตผ…' -> [HARVEST] เก็บรายได้ 33,600 แล้วเก็บ 'ยอดผ่อน 33,600' จากข้อความเดียวกัน
+#      -> [HIGH BURDEN] วงเงิน 0 -> [R163] ทวน 'ผ่อนอยู่เดือนละ 33,600' (ลองซ้ำ: '35,000 ค่ะ ผ่อนรถ 8,000 กู้ได้ไหมคะ' -> ผ่อน 43,000)
+#  (ข) 16:02 / 16:32 UTC เพจ …209 / …634 ลูกค้าถามทำเล 'สะพาควาย' / 'สะพายควาย' -> [ANGRY] ระดับ 2 ปลุกคน + ล็อกแชท (ไม่มีผู้รับแจ้ง)
+#      ตัวยกเว้นเดิมรู้จักแค่ 'สะพานควาย' สะกดถูก
+# แก้: (1) HARVEST: ข้อความเดียวที่เพิ่งเก็บเป็นรายได้ -> ตัดตัวเลขรายได้ออกก่อนอ่านยอดผ่อน (เหลือเลขอื่น = เก็บเลขนั้น · ไม่เหลือ = ไม่เก็บ)
+#      (2) detect_anger: 'ส(ะ)พ(า)(น|ย) ควาย' ทุกแบบ = ทำเล สะพานควาย (คำหยาบอื่นในข้อความยังจับตามเดิม)
+# ไม่แตะ: ถ้อยคำ · เกรด · เกณฑ์ · กฎแจก · ชีต · ตัวแปร · ลิสต์คำ ANGRY
+# ปิด: R209_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 642cfbf (r208)
+# ======================================================================
+_R209_OFF = os.environ.get("R209_OFF", "") == "1"
+_R209_RX_SPK = re.compile(r"ส\s*ะ?\s*พ\s*า?\s*[นย]?\s*ควาย")
+_R209_RX_NUM = re.compile(r"\d[\d,]*(?:\.\d+)?")
+
+
+def _r209_strip_income(msg, inc):
+    """ตัดก้อนตัวเลขที่เท่ากับรายได้ออก 1 ก้อน · คืน None ถ้าหาไม่เจอ"""
+    t = str(msg or "")
+    for mm in _R209_RX_NUM.finditer(t):
+        try:
+            n = int(float(mm.group(0).replace(",", "")))
+        except ValueError:
+            continue
+        if n == inc:
+            return t[:mm.start()] + " " + t[mm.end():]
+    return None
+
+
+if not _R209_OFF:
+    try:
+        import threading as _th209
+        _R209_TL = _th209.local()
+
+        def _r209_ctx():
+            c = getattr(_R209_TL, "c", None)
+            if c is None:
+                c = {}
+                _R209_TL.c = c
+            return c
+
+        _R209_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r209(self, *a, **k):
+            _r209_ctx().clear()            # จำเลขรายได้เฉพาะในเทิร์นนี้
+            try:
+                return _R209_BASE_PROCESS(self, *a, **k)
+            finally:
+                _r209_ctx().clear()
+
+        CalmBotEngine.process = _process_r209
+
+        _R209_BASE_CAPTURE = CalmBotEngine._capture
+
+        def _r209_capture(self, state, field, msg, *a, **k):
+            data = (state or {}).get("data") or {}
+            try:
+                if field == "debt":
+                    inc = _r209_ctx().get(id(state))
+                    if inc and data.get("income"):
+                        rest = _r209_strip_income(msg, inc)
+                        if rest is not None:
+                            left = _bl9._parse_debt_monthly(rest)
+                            if not left:
+                                print(f"[R209 SAME] ยอดผ่อนคือเลขรายได้ {inc:,} ที่เพิ่งเก็บในข้อความเดียวกัน ไม่เก็บ '{str(msg)[:40]}'")
+                                return None
+                            if left != _bl9._parse_debt_monthly(str(msg)):
+                                print(f"[R209 SPLIT] ตัดเลขรายได้ {inc:,} ออกก่อนอ่านยอดผ่อน -> {left:,}")
+                                return _R209_BASE_CAPTURE(self, state, field, rest, *a, **k)
+            except Exception as _e:
+                print("[R209 CAPTURE ERROR] " + str(_e)[:80])
+            inc0 = data.get("income")
+            out = _R209_BASE_CAPTURE(self, state, field, msg, *a, **k)
+            try:
+                if field == "income" and data.get("income") and data.get("income") != inc0:
+                    n = _bl9._parse_income(str(msg))
+                    if n:
+                        _r209_ctx()[id(state)] = int(n)
+            except Exception as _e:
+                print("[R209 MARK ERROR] " + str(_e)[:80])
+            return out
+
+        CalmBotEngine._capture = _r209_capture
+
+        _R209_BASE_ANGER = detect_anger
+
+        def _r209_detect_anger(text):
+            try:
+                if isinstance(text, str) and "ควาย" in text:
+                    text = _R209_RX_SPK.sub("สะพานควาย", text)
+            except Exception as _e:
+                print("[R209 ANGER ERROR] " + str(_e)[:80])
+            return _R209_BASE_ANGER(text)
+
+        detect_anger = _r209_detect_anger
+        try:
+            import wec_calm as _wc209
+            _wc209.detect_anger = _r209_detect_anger
+        except Exception:
+            pass
+        print("[R209] เลขรายได้ไม่ถูกนับซ้ำเป็นยอดผ่อน (HARVEST) · 'สะพาควาย/สะพายควาย' = ทำเล ไม่ใช่คำด่า")
+    except Exception as _e:
+        print("[R209 INSTALL ERROR] " + str(_e))
+
+
+def _r209_selftest(which):
+    """เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    if which == "anger":
+        try:
+            return (detect_anger("ลุมพินีเพลส พหล-สะพายควาย") == 0
+                    and detect_anger("มีรถตู้รับส่งbtsสะพาควาย mrt กำแพงเพชร") == 0
+                    and detect_anger("คอนโดแถวสะพานควายมีไหม") == 0
+                    and detect_anger("ควาย") == 2 and detect_anger("สะพายควาย โกงกันชัดๆ") == 2)
+        except Exception as _e:
+            print("[R209 SELFTEST ERROR] anger " + str(_e)[:80])
+            return False
+    tag = "__R209" + which[:6] + str(time.time_ns() % 10 ** 9) + "__"
+    P = "100899675332209"
+    sk = P + ":" + tag
+    msgs = {"same": "33,600฿/เดือน++ เบี้ยเลี้ยง++ คอมมิชชัน แต่เครดิตผมเคยค้างผ่อนบัตร ยังกู้ได้ไหมครับ",
+            "split": "35,000 ค่ะ ผ่อนรถ 8,000 กู้ได้ไหมคะ"}
+    try:
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                            "awaiting": "income", "page_id": P, "chat_name": "t",
+                            "last_seen": int(time.time()), "psid": tag}
+        try:
+            r = eng.process(msgs[which], tag, page_id=P)
+            said = str(r[0] if isinstance(r, tuple) else r)
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "same":
+                return bool(d.get("income")) and not d.get("debt_baht") and "เดือนละ 33,600" not in said
+            return d.get("debt_baht") == 8000 and "43,000" not in said
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R209 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RE1", "เลขรายได้ไม่ถูกเก็บซ้ำเป็นยอดผ่อน (r209)", "_r209_selftest", ("same",), ("truthy", ""),
+         "log จริง 22 ธ.ค. เคส 30106553…: '33,600฿/เดือน++ เบี้ยเลี้ยง++ คอมมิชชัน แต่เครดิตผ…' ต้องไม่เก็บผ่อน 33,600 (เดิมทวน 'ผ่อนเดือนละ 33,600')"),
+        ("RE2", "รายได้+ผ่อนในข้อความเดียว ยอดผ่อนไม่รวมเลขรายได้ (r209)", "_r209_selftest", ("split",), ("truthy", ""),
+         "'35,000 ค่ะ ผ่อนรถ 8,000 กู้ได้ไหมคะ' -> ผ่อน 8,000 (เดิม 43,000)"),
+        ("RE3", "'สะพาควาย/สะพายควาย' ไม่ใช่คำด่า แต่คำหยาบจริงยังจับ (r209)", "_r209_selftest", ("anger",), ("truthy", ""),
+         "log จริง 22 ธ.ค. เคส 30478666… / 29321224…: ถามทำเลแล้วโดน [ANGRY] ระดับ 2 ล็อกแชท"),
+    ])
+    print("[R209] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R209 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
