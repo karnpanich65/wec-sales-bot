@@ -20542,6 +20542,165 @@ except Exception as _e:
     print("[R207 EXAM ERROR] " + str(_e))
 
 
+# ======================================================================
+# r208 — 22 ธ.ค. 69 (Growth Loop) · ยอดขายก่อนหักค่าใช้จ่าย / วงเงินบัตร / ยอดหนี้รวม ไม่เก็บเป็นยอดผ่อนต่อเดือน
+# อาการ (log จริง 21 ธ.ค.):
+#  (ก) 11:41 UTC เพจ …209 เคส 74164513… บอทถามยอดขายก่อนหักค่าใช้จ่าย (r93) แล้วถามหนี้ต่อ
+#      -> ลูกค้าตอบยอดขายตามมา 'ก่อนหักค่าใช้จ่าย 1 แสน-2 แสนค่ะ' -> เก็บเป็นผ่อน 200,000/เดือน -> [R163] ทวน 'ผ่อน 200,000'
+#  (ข) ต่อจาก (ก) ลูกค้าแก้ 'มีบัตรเครดิต คาดเอกซ์ค่ะ วงเงิน 33,000' -> [R163] เก็บผ่อน 33,000 (จริง 'ผ่อนเดือนละ 1,600' พิมพ์หลังเคสจบ)
+#  (ค) 07:05 UTC เพจ …411 เคส 29481718… [R163] ทวน 'ผ่อน 129,500' -> 'ไม่ใช่ครับ' -> 'ยอดรวมที่เป็นหนี้อยู่ครับ 120,000'
+#      -> [R163] เก็บผ่อน 120,000 ยังติดเกณฑ์ (จริง 'ผ่อนต่อเดือนที่ 9000-10,000' ข้อความถัดไป)
+# แก้: (1) ช่องหนี้: ข้อความมีคำยอดขาย/ก่อนหักค่าใช้จ่าย แต่ไม่มีคำหนี้/ผ่อน -> ไม่เก็บเป็นยอดผ่อน (ทางเดิมถามหนี้ต่อ)
+#      (2) ตอนรอคำตอบทวนตัวเลข (r163): ข้อความบอกแค่ วงเงิน/ยอดรวมหนี้/ยอดค้าง ไม่มีคำต่อเดือน/ผ่อน/ค่างวด
+#          -> ถือว่ายังไม่ได้ยอดผ่อนที่ถูก -> ถามซ้ำด้วยข้อความเดิมของ r163 (R163_REASK · ไม่มีถ้อยคำใหม่)
+# ไม่แตะ: ถ้อยคำ · เกรด · เกณฑ์ · กฎแจก · ชีต · ตัวแปร
+# ปิด: R208_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ e82c1fd (r207)
+# ======================================================================
+_R208_OFF = os.environ.get("R208_OFF", "") == "1"
+_R208_RX_SALES = re.compile(r"ก่อนหัก(ค่าใช้จ่าย)?|ยอดขาย|ยอดเข้า|รายรับ|กำไร|ภ\.?พ\.?\s*30")
+_R208_RX_DEBTW = re.compile(r"ผ่อน|หนี้|ค่างวด|งวด|บัตร|สินเชื่อ|บ้าน|รถ|กยศ|ภาระ")
+_R208_RX_TOTAL = re.compile(r"วงเงิน|ยอดรวม|หนี้รวม|รวมหนี้|ยอดหนี้|หนี้คงค้าง|คงค้าง|ยอดค้าง|คงเหลือ|ยอดเหลือ|เหลืออีก")
+_R208_RX_MONTH = re.compile(r"ต่อเดือน|เดือนละ|/\s*เดือน|ผ่อน|ค่างวด|งวดละ|ต่องวด")
+
+
+def _r208_is_sales(msg):
+    t = str(msg or "")
+    if not _R208_RX_SALES.search(t) or _R208_RX_DEBTW.search(t):
+        return False
+    return bool(re.search(r"\d", t))          # ไม่มีตัวเลข = ทางเดิม
+
+
+def _r208_total_only(msg):
+    """คำตอบทวนตัวเลขที่บอกแค่วงเงิน/ยอดหนี้รวม ไม่ใช่ยอดผ่อนต่อเดือน"""
+    t = str(msg or "")
+    if not _R208_RX_TOTAL.search(t) or _R208_RX_MONTH.search(t):
+        return False
+    if re.search(r"เงินเดือน|รายได้|รายรับ", t):
+        return False
+    try:
+        return bool(_bl9._all_amounts(t))
+    except Exception:
+        return False
+
+
+if not _R208_OFF:
+    try:
+        _R208_BASE_CAPTURE = CalmBotEngine._capture
+
+        def _r208_capture(self, state, field, msg, *a, **k):
+            try:
+                if field == "debt" and _r208_is_sales(msg):
+                    print(f"[R208 SALES] ยอดขาย/ก่อนหักค่าใช้จ่าย ไม่ใช่ยอดผ่อน ไม่เก็บ '{str(msg)[:40]}'")
+                    return None
+            except Exception as _e:
+                print("[R208 CAPTURE ERROR] " + str(_e)[:80])
+            return _R208_BASE_CAPTURE(self, state, field, msg, *a, **k)
+
+        CalmBotEngine._capture = _r208_capture
+
+        _R208_BASE_PROCESS = CalmBotEngine.process
+
+        def _process_r208(self, user_message, user_id, referral=None, platform="facebook",
+                          page_id="", brand="", sheet_tab="", gender=""):
+            msg = user_message
+            try:
+                skey = (str(page_id) + ":" + str(user_id)) if page_id else str(user_id)
+                st = _lead_states.get(skey) or {}
+                if (st.get("r163_pending") and not st.get("bot_off") and not st.get("handover")
+                        and not st.get("r208_reasked")
+                        and isinstance(user_message, str) and _r208_total_only(user_message)):
+                    st["r208_reasked"] = True      # ครั้งเดียวต่อแชท: ตอบแบบเดิมอีกรอบ = ทางเดิม (ไม่วนถาม)
+                    print(f"[R208 TOTAL] {_mask(str(user_id))} ตอบวงเงิน/ยอดหนี้รวม ไม่ใช่ยอดผ่อน -> ถามยอดผ่อนต่อเดือนซ้ำ "
+                          f"'{user_message[:40]}'")
+                    msg = "ไม่ใช่"             # ให้ r163 ถามซ้ำด้วย R163_REASK เดิม (ไม่เก็บตัวเลข)
+            except Exception as _e:
+                print("[R208 PRE ERROR] " + str(_e)[:80])
+                msg = user_message
+            return _R208_BASE_PROCESS(self, msg, user_id, referral=referral, platform=platform,
+                                      page_id=page_id, brand=brand, sheet_tab=sheet_tab, gender=gender)
+
+        CalmBotEngine.process = _process_r208
+        print("[R208] ยอดขายก่อนหักค่าใช้จ่าย/วงเงินบัตร/ยอดหนี้รวม ไม่เก็บเป็นยอดผ่อนต่อเดือน")
+    except Exception as _e:
+        print("[R208 INSTALL ERROR] " + str(_e))
+
+
+def _r208_selftest(which):
+    """อ่านข้อความ + เล่นแชทผ่าน engine (ไม่ยิง AI ไม่ลงชีต)"""
+    tag = "__R208" + which[:6] + str(int(time.time() * 1000) % 10 ** 6) + "__"
+    P = "R208P"
+    sk = P + ":" + tag
+    try:
+        if which == "keep":                    # ของเดิมต้องไม่แตะ
+            s, t = _r208_is_sales, _r208_total_only
+            return (s("ก่อนหักค่าใช้จ่าย 1 แสน-2 แสนค่ะ") and not s("ผ่อนรถ 8,000") and not s("ไม่มีค่ะ")
+                    and not s("ยอดขาย 2 แสน ผ่อนรถ 9,000")
+                    and t("ยอดรวมที่เป็นหนี้อยู่ครับ 120,000") and t("มีบัตรเครดิต วงเงิน 33,000")
+                    and not t("ผ่อนต่อเดือนที่ 9000-10,000ครับผม") and not t("ผ่อนรวม 15,000")
+                    and not t("รวมเดือนละ 12,000") and not t("ยอดรวมครับ") and not t("เงินเดือน 30,000 ผ่อน 5,000")
+                    and not s("กำไรหลังหักต้นทุนแล้วค่ะ"))
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        biz = ("อาชีพอิสระทำได้ไหมคะ", "ปล่อยเช่าค่ะ", "อาชีพอิสระทำได้ไหมคะ ค้าขายค่ะ", "รายได้ 50,000-1 แสนค่ะ",
+               "ไม่มีเสียภาษี จดทะเบียนค่ะ", "ทำมา 2 ปี 7 เดือนค่ะ", "ก่อนหักค่าใช้จ่าย 1 แสน-2 แสนค่ะ")
+        chats = {"sales": biz,
+                 "total": ("เงินเดือน 28,000", "ผ่อนบัตรเครดิตกับสินเชื่อ 25,000",
+                           "ยอดรวมที่เป็นหนี้อยู่ครับ 120,000"),
+                 "limit": ("เงินเดือน 28,000", "ผ่อนบัตรเครดิตกับสินเชื่อ 25,000",
+                           "มีบัตรเครดิต คาดเอกซ์ค่ะ วงเงิน \n33,000")}
+        chats["fix"] = chats["total"] + ("ผ่อนต่อเดือนที่ 9000-10,000ครับผม",)
+        if which != "sales":                   # เริ่มแบบ r163 selftest: รู้เป้าหมายแล้ว รอถามรายได้
+            P = "102444118935634"
+            sk = P + ":" + tag
+            _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                                "awaiting": "income", "page_id": P, "chat_name": "t",
+                                "last_seen": int(time.time()), "psid": tag}
+        try:
+            said = []
+            for t in chats[which]:
+                r = eng.process(t, tag, page_id=P)
+                said.append(str(r[0] if isinstance(r, tuple) else r))
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            if which == "sales":
+                return not d.get("debt_baht") and "200,000" not in "".join(said)
+            if which in ("total", "limit"):
+                return ("ขอทวน" in said[1] and d.get("debt_baht") == 25000
+                        and said[-1] in (R163_REASK_M, R163_REASK_F))
+            return d.get("debt_baht") == 9500 and "120,000" not in "".join(said)
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R208 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RD1", "ยอดขายก่อนหักค่าใช้จ่ายที่ตอบตามมา ไม่ใช่ยอดผ่อน (r208)", "_r208_selftest", ("sales",), ("truthy", ""),
+         "log จริง 21 ธ.ค. เคส 74164513…: 'ก่อนหักค่าใช้จ่าย 1 แสน-2 แสนค่ะ' ต้องไม่เก็บผ่อน 200,000 (เดิมทวน 'ผ่อน 200,000')"),
+        ("RD2", "ตอบทวนด้วยยอดหนี้รวม -> ถามยอดผ่อนซ้ำ ไม่เก็บ (r208)", "_r208_selftest", ("total",), ("truthy", ""),
+         "log จริง 21 ธ.ค. เคส 29481718…: 'ยอดรวมที่เป็นหนี้อยู่ครับ 120,000' ต้องไม่เก็บผ่อน 120,000"),
+        ("RD3", "ตอบทวนด้วยวงเงินบัตร -> ถามยอดผ่อนซ้ำ ไม่เก็บ (r208)", "_r208_selftest", ("limit",), ("truthy", ""),
+         "log จริง 21 ธ.ค. เคส 74164513…: 'มีบัตรเครดิต คาดเอกซ์ค่ะ วงเงิน 33,000' ต้องไม่เก็บผ่อน 33,000"),
+        ("RD4", "ถามซ้ำแล้วลูกค้าบอกยอดผ่อนจริง เก็บถูก (r208)", "_r208_selftest", ("fix",), ("truthy", ""),
+         "ต่อจาก RD2: 'ผ่อนต่อเดือนที่ 9000-10,000ครับผม' -> ผ่อน 9,500 (กลางช่วง) ไม่ใช่ 120,000"),
+        ("RD5", "คำยอดขาย/ยอดรวม ที่มีคำผ่อน/ต่อเดือน อ่านเหมือนเดิม (r208)", "_r208_selftest", ("keep",), ("truthy", ""),
+         "'ผ่อนรวม 15,000' / 'รวมเดือนละ 12,000' / 'ยอดขาย 2 แสน ผ่อนรถ 9,000' ต้องไม่แตะ"),
+    ])
+    print("[R208] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R208 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
