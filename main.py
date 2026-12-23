@@ -21003,6 +21003,305 @@ except Exception as _e:
     print("[R210 EXAM ERROR] " + str(_e))
 
 
+# ======================================================
+# r211 (23 ธ.ค. 2026 · Gift "ทำเลย · เน้นประสบการณ์ลูกค้า") — รอยต่อ AI กับคำถามของระบบ
+# ======================================================
+# ที่มา: อ่านคำตอบ AI จาก Chat_Log 17-19 ธ.ค. 110 คำตอบ
+#   (ก) AI ถามเอง แล้วระบบถามต่อท้ายอีก = 2 คำถามในข้อความเดียว (26% ของคำตอบ Haiku)
+#       เช่น "ขอเบอร์โทรหน่อยค่ะ | ขอชื่อและเบอร์ติดต่อกลับ…"
+#   (ข) คำสั่งภายในหลุดถึงลูกค้า (WE 18 ธ.ค. 15:46 "ห้ามใช้ emoji เด็ดขาด ตามกฎที่กำหนดไว้ครับ ตรวจสอบคำตอบ:…")
+#   (ค) AI บอกวงเงินเอง ขัดกับตัวเลขที่ระบบคำนวณในข้อความเดียวกัน (WE 18 ธ.ค. 01:45)
+#   (ง) "นอกจากไม่มี ที่แจ้งมา มีอื่นๆ…" (8 ครั้ง/6 วัน) · "ไหมค่ะ/นะค่ะ/อนุญาถ"
+# แก้: 1) บอก AI ว่าระบบจะถามอะไรต่อ + ข้อห้ามเรื่องความถูกต้อง (บล็อกท้าย system ไม่แตะ cache)
+#      2) มีคำถามของระบบต่อท้ายอยู่แล้ว -> ตัดประโยคคำถามออกจากท่อนของ AI (เหลือคำถามเดียว)
+#      3) กันคำสั่งภายในหลุด · ตัดประโยควงเงินที่ AI พูดเอง  4) คำทวนหนี้ · ตัวสะกด
+# ไม่แตะเกณฑ์/เกรด/ชีต/แจกเคส · ห้ามเงียบ: ทุกทางคืนข้อความ · ปิด: R211_OFF=1
+import threading as _th211
+_R211_OFF = os.environ.get("R211_OFF", "") == "1"
+_R211_TL = _th211.local()
+_R211_STATS = {"seam": 0, "leak": 0, "loan": 0}
+_R211_Q = re.compile(r"ไหม|มั้ย|เท่าไหร่|เท่าไร|หรือเปล่า|หรือยัง|กี่ปี|ขอเบอร์|ขอชื่อ|เบอร์โทร.{0,12}(หน่อย|ด้วย)"
+                     r"|หรืออยู่เอง|อะไรค|ไหนค|\?")
+_R211_LEAK = re.compile(r"ตามกฎที่กำหนด|กฎที่กำหนดไว้|ตรวจสอบคำตอบ|ตอบให้ถูกต้อง|ห้ามใช้\s*emoji|system prompt"
+                        r"|\[แท็ก|\[ระบบ\]|<<|>>|คำสั่งระบบ", re.I)
+_R211_LOAN = re.compile(r"(วงเงิน|กู้ได้|เบิกได้)[^|]{0,40}?\d[\d.,\- ]*ล้าน")
+_R211_NEXT = {"objective": "ซื้อไว้ปล่อยเช่าหรืออยู่เอง", "income": "อาชีพและรายได้ต่อเดือน",
+              "debt": "ยอดผ่อนต่อเดือน", "contact": "เบอร์โทรติดต่อกลับ", "co_borrower": "มีคนกู้ร่วมไหม",
+              "co_income": "รายได้ของผู้กู้ร่วม", "co_debt": "ยอดผ่อนของผู้กู้ร่วม",
+              "self_emp": "ทำอาชีพนี้มากี่ปี", "cash_budget": "งบที่วางไว้"}
+_R211_RULE = (
+    "\n\n[วิธีตอบเทิร์นนี้]\n"
+    "- เขียนเฉพาะข้อความที่จะส่งให้ลูกค้า ห้ามเขียนคำอธิบาย ขั้นตอนคิด หรือทวนกฎใดๆ\n"
+    "- ตอบสิ่งที่ลูกค้าเพิ่งพิมพ์ให้ตรงก่อน 1-2 ประโยค ภาษาพูดธรรมดาแบบคนคุยกัน ใช้คำของลูกค้าเอง\n"
+    "- ห้ามบอกตัวเลขวงเงินกู้ และห้ามประเมินว่ากู้ไหว/ผ่านง่าย/โปรไฟล์ดี ระบบคำนวณตัวเลขส่งให้เอง\n"
+    "- ลูกค้าส่งลิงก์หรือรูป เราเปิดดูไม่ได้ ห้ามพูดว่าเห็นแล้ว ให้บอกว่าจะให้ที่ปรึกษาเปิดดูให้\n"
+    "- ไม่แน่ใจว่าสถานที่ที่ลูกค้าพูดถึงอยู่ย่านไหน ห้ามเดา ให้บอกว่าจะให้ที่ปรึกษาเช็คห้องที่ใกล้ที่สุดให้\n"
+    "- ลูกค้าถามว่าเพจนี้เกี่ยวกับเพจหรือบริษัทอื่นไหม ห้ามตอบเอง ให้บอกว่าจะให้ที่ปรึกษาแจ้งรายละเอียด"
+)
+_R211_RULE_NEXT = ("\n- ระบบจะส่งคำถามเรื่อง \"{q}\" ต่อท้ายข้อความของคุณให้เองอัตโนมัติ "
+                   "ห้ามถามเรื่องนี้ซ้ำ ห้ามขอเบอร์เอง และห้ามถามคำถามอื่น "
+                   "ยกเว้นอ่านข้อความลูกค้าไม่ออกจริงๆ ให้ถามสั้นๆ ว่าหมายถึงอะไร")
+_R211_RULE_MALE = "\n- เพจนี้แอดมินเป็นผู้ชาย ลงท้าย 'ครับ' เสมอ ห้ามใช้ 'ค่ะ/คะ' แม้ลูกค้าจะใช้"
+
+
+def _r211_sents(text):
+    t, out, i = str(text or ""), [], 0
+    for m in _bl9._SENT_BOUND_RE.finditer(t):
+        out.append(t[i:m.end()])
+        i = m.end()
+    if t[i:].strip():
+        out.append(t[i:])
+    return [s for s in out if s.strip()]
+
+
+_R211_QEND = re.compile(r"(ไหม|มั้ย|เท่าไหร่|เท่าไร|หรือเปล่า|หรือยัง|กี่(ปี|บาท|เดือน|คน)\S{0,6}|อะไร|ไหน|ยังไง|อย่างไร|บ้าง|หรืออยู่เอง|หรือ)"
+                        r"\s*(ครับ|คะ|ค่ะ|ค่า|คับ)?\s*\??\s*$")
+
+
+def _r211_is_q(sent):
+    """ประโยคนี้ 'ถามลูกค้า' ไหม — ดูท้ายประโยค ไม่นับ 'ดูว่าไหวไหม แล้ว…' ที่เป็นประโยคบอกเล่า"""
+    t = str(sent or "").strip()
+    if re.search(r"(ดู|เช็ค|เช็ก|รู้|ประเมิน|คำนวณ)(ให้)?ว่า", t) and not re.search(r"ขอ|ลูกค้า.{0,30}(ไหม|หรือ)", t):
+        return False                   # "เราช่วยดูว่าลงทุนไหวไหมครับ" = บอกเล่า
+    return bool(_R211_QEND.search(t) or re.search(r"[^ๆ]คะ\s*\??$", t) or re.search(r"ขอเบอร์|ขอชื่อ|ขอทราบ|ขอถาม|เบอร์โทร.{0,14}(หน่อย|ด้วย|ได้ไหม)|\?", t))
+
+
+_R211_QSTART = re.compile(r"(?:^|\s)(ขอเบอร์|ขอชื่อ|ขอทราบ|ขอถาม|ช่วยบอก|รบกวน|ก่อนอื่น|ก่อนให้|ส่วน|แล้ว|ลูกค้า(สนใจ|มี|ทำ|อายุ|พอ|ให้|มอง|อยาก|หมาย))")
+_R211_LEAD = re.compile(r"(เอาล่ะ|ขออนุญาต|ตรวจสอบให้|ขอถาม|ก่อนอื่น)")
+
+
+def _r211_spell(t):
+    t = str(t or "")
+    t = re.sub(r"(ไหม|มั้ย|เท่าไหร่|เท่าไร|หรือเปล่า|กี่ปี)ค่ะ", r"\1คะ", t)
+    t = t.replace("นะค่ะ", "นะคะ").replace("อนุญาถาม", "อนุญาตถาม")
+    return t.replace("ทำงานอะไรอยู่ค่ะ เป็นงานประจำ", "ทำงานอะไรอยู่คะ เป็นงานประจำ")
+
+
+def _r211_clean_ai(out, fem, done):
+    """คำตอบ AI ก่อนประกอบข้อความ: กันคำสั่งหลุด · ตัดประโยควงเงิน · ตัวสะกด"""
+    t = str(out or "")
+    if _R211_LEAK.search(t):
+        _R211_STATS["leak"] += 1
+        print("[R211 LEAK] คำสั่งภายในหลุดในคำตอบ AI -> ไม่ส่ง · " + t[:80])
+        tail = re.split(r"ตอบให้ถูกต้อง\s*:|คำตอบ\s*:", t)[-1].strip()
+        if tail and tail != t and len(tail) >= 4 and not _R211_LEAK.search(tail):
+            t = tail
+        else:
+            return _bl9.STATUS_MSG if done else _bl9.FALLBACK_MSG
+    if _R211_LOAN.search(t):
+        keep = [s for s in _r211_sents(t) if not _R211_LOAN.search(s)]
+        _R211_STATS["loan"] += 1
+        print("[R211 LOAN] ตัดประโยควงเงินที่ AI พูดเอง")
+        t = "".join(keep).strip() or ("รับทราบค่ะ" if fem else "รับทราบครับ")
+    return _r211_spell(t)
+
+
+def _r211_seam(parts, ai):
+    """มีคำถามของระบบอยู่แล้ว -> ท่อน AI ไม่ถามซ้อน · คืน (parts ใหม่, แก้ไหม)"""
+    ai = str(ai or "").strip()
+    idx = [i for i, p in enumerate(parts) if ai and p.strip() == ai]
+    if not idx:
+        return parts, False
+    i = idx[0]
+    if not any(_R211_Q.search(p) for j, p in enumerate(parts) if j != i):
+        return parts, False
+    sents = _r211_sents(parts[i])
+    keep, cut = [], False
+    for s in sents:
+        if _R211_LEAD.match(s.strip()) and len(s.strip()) <= 28:
+            cut = True                 # คำเกริ่นก่อนถาม ("ขอถามหน่อยค่ะ") ไม่มีคำถามตามก็ไม่ต้องมี
+            continue
+        if not _r211_is_q(s):
+            keep.append(s)
+            continue
+        cut = True
+        m = _R211_QSTART.search(s)     # เก็บเนื้อความก่อนถึงวลีที่เริ่มถาม
+        h = s[:m.start()].rstrip() if m else ""
+        if len(h.strip()) >= 20 and not _r211_is_q(h):
+            keep.append(h)
+    if not cut:
+        return parts, False
+    new = list(parts)
+    if "".join(keep).strip():
+        new[i] = "".join(keep).strip()
+    else:
+        del new[i]
+    return new, True
+
+
+if not _R211_OFF:
+    try:
+        _R211_BASE_POST = requests.post
+        _R211_BASE_ASK = _bl9.BotEngine._ask_claude
+        _R211_BASE_PROCESS = CalmBotEngine.process
+        _R211_BASE_DEBTQ = _r97_debt_more_q
+
+        def _r211_post(url, *a, **kw):
+            try:
+                rule = getattr(_R211_TL, "rule", "")
+                if rule and url == _bl9.ANTHROPIC_URL and isinstance(kw.get("json"), dict) \
+                        and isinstance(kw["json"].get("system"), list):
+                    kw = dict(kw, json=dict(kw["json"], system=list(kw["json"]["system"])
+                                            + [{"type": "text", "text": rule}]))
+            except Exception as _e:
+                print("[R211 POST ERROR] " + str(_e)[:80])
+            return _R211_BASE_POST(url, *a, **kw)
+
+        def _ask_claude_r211(self, user_message, user_id, gender="", done=False, state=None):
+            fem = gender == "female"
+            try:
+                rule = _R211_RULE
+                nq = _R211_NEXT.get(str((state or {}).get("awaiting") or ""))
+                if nq and not done:
+                    rule += _R211_RULE_NEXT.format(q=nq)
+                if not fem:
+                    rule += _R211_RULE_MALE
+                _R211_TL.rule = rule
+            except Exception:
+                _R211_TL.rule = ""
+            try:
+                out = _R211_BASE_ASK(self, user_message, user_id, gender, done, state)
+            finally:
+                _R211_TL.rule = ""
+            try:
+                out = _r211_clean_ai(out, fem, done)
+                _R211_TL.ai = out
+            except Exception as _e:
+                print("[R211 ASK ERROR] " + str(_e)[:80])
+            return out
+
+        def _process_r211(self, *a, **k):
+            _R211_TL.ai = ""
+            out = _R211_BASE_PROCESS(self, *a, **k)
+            try:
+                if isinstance(out, tuple) and out and isinstance(out[0], str) and out[0].strip():
+                    parts = out[0].split(MSG_SPLIT)
+                    parts, hit = _r211_seam(parts, getattr(_R211_TL, "ai", ""))
+                    if hit:
+                        _R211_STATS["seam"] += 1
+                        print("[R211 SEAM] ตัดคำถามซ้อนในท่อน AI (ระบบถามต่อท้ายอยู่แล้ว) · รวม "
+                              + str(_R211_STATS["seam"]))
+                    new = MSG_SPLIT.join(_r211_spell(p) for p in parts if p.strip())
+                    if new.strip():
+                        out = (new,) + tuple(out[1:])
+            except Exception as _e:
+                print("[R211 PROCESS ERROR] " + str(_e)[:80])
+            finally:
+                _R211_TL.ai = ""
+            return out
+
+        def _r97_debt_more_q(data):
+            try:
+                said = _bl9.BotEngine._tidy(str((data or {}).get("debt") or "").strip())
+                if (not said or len(said) > 40 or re.search(r"ไม่|อยาก|ประจำ|ครับ|ค่ะ|คะ|^-", said)
+                        or not re.search(r"รถ|บ้าน|บัตร|สินเชื่อ|มอเตอร์|มอไซ|กยศ|คอนโด|มือถือ|โทรศัพท์|หนี้", said)):
+                    return f"นอกจากที่แจ้งมา {_R97_DEBT_MORE_TAIL}"
+            except Exception as _e:
+                print("[R211 DEBTQ ERROR] " + str(_e)[:80])
+            return _R211_BASE_DEBTQ(data)
+
+        requests.post = _r211_post
+        _bl9.BotEngine._ask_claude = _ask_claude_r211
+        CalmBotEngine.process = _process_r211
+        print("[R211] รอยต่อ AI: ถามทีละคำถาม · กันคำสั่งหลุด · AI ไม่พูดวงเงินเอง")
+    except Exception as _e:
+        print("[R211 INSTALL ERROR] " + str(_e))
+else:
+    print("[R211] ปิดอยู่ (R211_OFF=1)")
+
+
+def _r211_selftest(which):
+    if _R211_OFF:
+        return False
+    try:
+        if which == "seam":
+            a = "ไม่เป็นไรค่ะ ที่ปรึกษาดูได้ทั้งออนไลน์ ขอเบอร์โทรลูกค้าหน่อยค่ะ"
+            q = "ขอชื่อและเบอร์ติดต่อกลับ เพื่อให้ที่ปรึกษาโทรให้รายละเอียดเพิ่มเติมค่ะ"
+            p, h = _r211_seam([a, q], a)
+            p2, h2 = _r211_seam(["ขอเบอร์โทรหน่อยค่ะ", q], "ขอเบอร์โทรหน่อยค่ะ")
+            s1 = "เราช่วยดูว่าลงทุนคอนโดปล่อยเช่าไหวไหม แล้วหาห้องที่เหมาะกับงบค่ะ"
+            p3, h3 = _r211_seam([s1, "ลูกค้ามองไว้ซื้อปล่อยเช่า หรืออยู่เองคะ"], s1)
+            s2 = "งบนี้ค่อนข้างตึงครับ ย่านที่เริ่มต้นต่ำสุดคือรังสิต ราวๆ 1.9 ล้านขึ้นไป ขอเบอร์ติดต่อหน่อยได้ไหมครับ"
+            p4, h4 = _r211_seam([s2, q], s2)
+            return (h and p == ["ไม่เป็นไรค่ะ ที่ปรึกษาดูได้ทั้งออนไลน์", q] and h2 and p2 == [q] and not h3 and p3[0] == s1
+                    and h4 and p4[0] == "งบนี้ค่อนข้างตึงครับ ย่านที่เริ่มต้นต่ำสุดคือรังสิต ราวๆ 1.9 ล้านขึ้นไป")
+        if which == "keep":
+            a = "กู้คนเดียวได้ค่ะ ลูกค้าทำงานประจำไหมคะ"
+            return (_r211_seam([a], a) == ([a], False)
+                    and _r211_seam([a, "ขอบคุณค่ะ"], a) == ([a, "ขอบคุณค่ะ"], False)
+                    and _r211_seam(["สวัสดีค่ะ", "อายุเท่าไหร่คะ"], "") == (["สวัสดีค่ะ", "อายุเท่าไหร่คะ"], False))
+        if which == "leak":
+            a = _r211_clean_ai('ห้ามใช้ emoji เด็ดขาด ตามกฎที่กำหนดไว้ครับ ตรวจสอบคำตอบ: ลูกค้าบอกว่า "อันล่าง" '
+                               'ตอบให้ถูกต้อง: ได้ครับ', False, False)
+            b = _r211_clean_ai("ตามกฎที่กำหนดไว้ ผมห้ามบอกชื่อโครงการครับ", False, False)
+            c = _r211_clean_ai("ย่านรัชดามีห้องครับ ราคาราว 2.5-5.2 ล้าน", False, False)
+            return a == "ได้ครับ" and b == _bl9.FALLBACK_MSG and c == "ย่านรัชดามีห้องครับ ราคาราว 2.5-5.2 ล้าน"
+        if which == "loan":
+            a = _r211_clean_ai("ดีเลยครับ วงเงินน่าจะเบิกได้ประมาณ 2.5-3.5 ล้านครับ", False, False)
+            b = _r211_clean_ai("ปิดได้ก็ดีเลยค่ะ วงเงินกู้ได้ราว 3 ล้านค่ะ", True, False)
+            return a == "ดีเลยครับ" and b == "ปิดได้ก็ดีเลยค่ะ"
+        if which == "debtq":
+            g = "นอกจากที่แจ้งมา "
+            return (_r97_debt_more_q({"debt": "ไม่มี"}).startswith(g)
+                    and _r97_debt_more_q({"debt": "ทำงานประจำค่ะ อยากผ่อนประมาณ 3-5000"}).startswith(g)
+                    and _r97_debt_more_q({"debt": "-"}).startswith(g)
+                    and "ผ่อนรถ 8,000" in _r97_debt_more_q({"debt": "ผ่อนรถ 8,000"}))
+        if which == "spell":
+            return _r211_spell("สนใจไหมค่ะ ขออนุญาถามนะค่ะ ไม่มีอะไรค่ะ") == "สนใจไหมคะ ขออนุญาตถามนะคะ ไม่มีอะไรค่ะ"
+        if which == "rule":
+            sent = []
+            _real = globals()["_R211_BASE_POST"]
+
+            class _R(object):
+                status_code = 200
+                text = ""
+
+                def json(self):
+                    return {"content": [{"type": "text", "text": "ได้ครับ ขอเบอร์หน่อยไหมค่ะ"}],
+                            "stop_reason": "end_turn", "usage": {}}
+            globals()["_R211_BASE_POST"] = lambda url, *a, **kw: (sent.append(kw.get("json")), _R())[1]
+            _key = _bl9.ANTHROPIC_API_KEY
+            _bl9.ANTHROPIC_API_KEY = "selftest"
+            tag = "__R211" + str(time.time_ns() % 10 ** 9) + "__"
+            try:
+                out = CalmBotEngine()._ask_claude("คอนโดคืออะไรครับ " + tag, tag, state={"awaiting": "income", "data": {}})
+            finally:
+                _bl9.ANTHROPIC_API_KEY = _key
+                globals()["_R211_BASE_POST"] = _real
+                _bl9._conversations.pop(tag, None)
+                _R98_LAST.pop(tag, None)
+            sysb = (sent[-1] or {}).get("system") or []
+            last = str(sysb[-1].get("text") or "")
+            return (len(sent) == 1 and sysb[0].get("text") == _bl9.WEC_SYSTEM_PROMPT and "cache_control" in sysb[0]
+                    and "อาชีพและรายได้ต่อเดือน" in last and "ครับ' เสมอ" in last
+                    and "cache_control" not in sysb[-1] and out.endswith("ไหมคะ"))
+    except Exception as _e:
+        print("[R211 SELFTEST ERROR] " + which + " " + str(_e)[:100])
+    return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RG1", "AI ไม่ถามซ้อนเมื่อระบบถามต่อท้ายอยู่แล้ว (r211)", "_r211_selftest", ("seam",), ("truthy", ""),
+         "log จริง WO 18 ธ.ค.: 'ขอเบอร์โทรลูกค้าหน่อยค่ะ | ขอชื่อและเบอร์ติดต่อกลับ…' = ถาม 2 รอบในข้อความเดียว"),
+        ("RG2", "ไม่มีคำถามของระบบ -> คำถามของ AI ยังอยู่ (r211)", "_r211_selftest", ("keep",), ("truthy", ""),
+         "ห้ามทำให้แชทตัน: AI ถามได้ถ้าระบบไม่ได้ถามเอง"),
+        ("RG3", "คำสั่งภายในไม่หลุดถึงลูกค้า (r211)", "_r211_selftest", ("leak",), ("truthy", ""),
+         "log จริง WE 18 ธ.ค. 15:46: 'ห้ามใช้ emoji เด็ดขาด ตามกฎที่กำหนดไว้ครับ ตรวจสอบคำตอบ:…'"),
+        ("RG4", "AI ไม่บอกวงเงินเอง (r211)", "_r211_selftest", ("loan",), ("truthy", ""),
+         "log จริง WE 18 ธ.ค. 01:45: AI '2.5-3.5 ล้าน' ระบบ '0.8-1.0 ล้าน' ในข้อความเดียว"),
+        ("RG5", "ไม่ทวน 'นอกจากไม่มี ที่แจ้งมา' (r211)", "_r211_selftest", ("debtq",), ("truthy", ""),
+         "log จริง 17-19 ธ.ค. 8 ครั้ง รวม 'นอกจากทำงานประจำค่ะ อยากผ่อนประมาณ 3-5000 ที่แจ้งมา'"),
+        ("RG6", "ไหมค่ะ/นะค่ะ -> คะ (r211)", "_r211_selftest", ("spell",), ("truthy", ""),
+         "คำถามลงท้าย 'คะ' · ประโยคบอกเล่าไม่แตะ"),
+        ("RG7", "AI รู้ว่าระบบจะถามอะไรต่อ · บล็อก cache ไม่เปลี่ยน (r211)", "_r211_selftest", ("rule",), ("truthy", ""),
+         "กฎเทิร์นนี้อยู่บล็อกท้าย ไม่ทำ cache 1 ชม. แตก"),
+    ])
+    print("[R211] ข้อสอบ 7 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R211 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
