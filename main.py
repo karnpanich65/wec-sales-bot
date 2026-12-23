@@ -20868,6 +20868,141 @@ except Exception as _e:
     print("[R209 EXAM ERROR] " + str(_e))
 
 
+# ======================================================
+# r210 (23 ธ.ค. 2026 · Gift "ทำเลย") — cache ก้อนคำสั่งหลัก 5 นาที -> 1 ชม.
+# ======================================================
+# ที่มา: Console 30 วัน $92.11 · เขียน cache 5 นาที $62.05 (67%)
+#   log 17-22 ธ.ค. 1,990 ครั้ง: เขียนใหม่ 543 ครั้ง · 537 ครั้งเกิดหลังโมเดลนั้นว่างเกิน 5 นาที
+#   ก้อน cache ~15,400 โทเคนเหมือนเดิมทุกครั้ง (ไม่ได้แตกเพราะเนื้อเปลี่ยน)
+# แก้: ใส่ ttl 1h ที่บล็อกซึ่งมี cache_control อยู่แล้ว · ไม่แตะเนื้อ prompt/โมเดล/คำตอบ/เกรด/ชีต
+# กันพลาด: API ไม่รับ ttl (400) -> ส่งใหม่แบบ 5 นาทีเดิมทันที + พัก 1h ไว้ 1 ชม.
+# ราคาใน log: Sonnet 5 = $2/$10 (เดิมคิด $3/$15) · เขียน cache 1h = 2 เท่าของ input
+# ปิด: R210_OFF=1
+_R210_OFF = os.environ.get("R210_OFF", "") == "1"
+_R210_STAT = {"until": 0.0}
+
+
+def _r210_on(stat=None):
+    return not _R210_OFF and time.time() >= (_R210_STAT if stat is None else stat)["until"]
+
+
+def _r210_body(body):
+    """คืน body ใหม่ที่ cache_control เป็น 1h (ไม่แก้ของเดิม) · ไม่มี cache_control = None"""
+    sys_ = body.get("system") if isinstance(body, dict) else None
+    if not isinstance(sys_, list):
+        return None
+    new, hit = [], False
+    for b in sys_:
+        if isinstance(b, dict) and isinstance(b.get("cache_control"), dict):
+            b = dict(b, cache_control=dict(b["cache_control"], ttl="1h"))
+            hit = True
+        new.append(b)
+    return dict(body, system=new) if hit else None
+
+
+def _r210_send(base, stat, url, a, kw):
+    body = None
+    try:
+        if url == _bl9.ANTHROPIC_URL and _r210_on(stat):
+            body = _r210_body(kw.get("json"))
+    except Exception as _e:
+        print("[R210 ERROR] " + str(_e)[:80])
+    if body is None:
+        return base(url, *a, **kw)
+    r = base(url, *a, **dict(kw, json=body))
+    try:
+        if r.status_code == 400:
+            t = str(r.text or "").lower()
+            if "ttl" in t or "cache_control" in t:
+                stat["until"] = time.time() + 3600
+                print("[R210 FALLBACK] API ไม่รับ cache 1 ชม. -> ส่งใหม่แบบ 5 นาที · " + t[:120])
+                return base(url, *a, **kw)
+        elif r.status_code == 200:
+            u = (r.json() or {}).get("usage") or {}
+            if int(u.get("cache_creation_input_tokens") or 0):
+                c = u.get("cache_creation") or {}
+                print(f"[R210 WRITE] {body.get('model')} 1h={c.get('ephemeral_1h_input_tokens')} "
+                      f"5m={c.get('ephemeral_5m_input_tokens')}")
+    except Exception as _e:
+        print("[R210 ERROR] " + str(_e)[:80])
+    return r
+
+
+try:
+    _R210_BASE_POST = requests.post
+    _R210_BASE_PRICE = _r98_price
+
+    def _r210_post(url, *a, **kw):
+        return _r210_send(_R210_BASE_POST, _R210_STAT, url, a, kw)
+
+    def _r98_price(model):
+        if _R210_OFF:
+            return _R210_BASE_PRICE(model)
+        p = (2.00, 2.50, 0.20, 10.00) if "sonnet-5" in str(model or "") else _R210_BASE_PRICE(model)
+        return (p[0], p[0] * 2, p[2], p[3]) if _r210_on() else p
+
+    requests.post = _r210_post
+    print("[R210] cache คำสั่งหลัก 1 ชม." + (" · ปิดอยู่ (R210_OFF=1)" if _R210_OFF else ""))
+except Exception as _e:
+    print("[R210 INSTALL ERROR] " + str(_e))
+
+
+def _r210_selftest(which):
+    class _Resp(object):
+        def __init__(self, code, text=""):
+            self.status_code, self.text = code, text
+
+        def json(self):
+            return {"usage": {}}
+    try:
+        sent, stat = [], {"until": 0.0}
+        body = {"model": "m", "messages": [{"role": "user", "content": "x"}],
+                "system": [{"type": "text", "text": "ก้อนหลัก", "cache_control": {"type": "ephemeral"}},
+                           {"type": "text", "text": "กฎแปรผัน"}]}
+        err = {"ttl": "system.0.cache_control.ephemeral.ttl: Extra inputs are not permitted",
+               "credit": "Your credit balance is too low"}.get(which, "")
+
+        def base(url, *a, **kw):
+            sent.append(kw["json"])
+            return _Resp(400, err) if err and len(sent) == 1 else _Resp(200)
+        if which == "price":
+            s, h = _r98_price("claude-sonnet-5"), _r98_price("claude-haiku-4-5-20251001")
+            w = 2 if _r210_on() else 1.25
+            return s == (2.0, 2.0 * w, 0.2, 10.0) and h == (1.0, 1.0 * w, 0.1, 5.0)
+        r = _r210_send(base, stat, _bl9.ANTHROPIC_URL, (), {"json": body})
+        first = sent[0]["system"]
+        ok = (first[0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
+              and first[0]["text"] == "ก้อนหลัก" and first[1] == body["system"][1]
+              and body["system"][0]["cache_control"] == {"type": "ephemeral"}
+              and sent[0]["messages"] == body["messages"])
+        if which == "add":
+            _r210_send(base, stat, "https://graph.facebook.com/x", (), {"json": body})
+            return ok and len(sent) == 2 and sent[1] is body
+        if which == "ttl":
+            _r210_send(base, stat, _bl9.ANTHROPIC_URL, (), {"json": body})
+            return ok and r.status_code == 200 and len(sent) == 3 and sent[1] is body and sent[2] is body
+        return ok and r.status_code == 400 and len(sent) == 1 and not stat["until"]
+    except Exception as _e:
+        print("[R210 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RF1", "cache 1 ชม. เฉพาะก้อนหลัก เนื้อคำสั่งไม่เปลี่ยน (r210)", "_r210_selftest", ("add",), ("truthy", ""),
+         "Console: เขียน cache 5 นาที = 67% ของค่า API · ใส่ ttl อย่างเดียว ไม่แตะข้อความ/ไม่แตะ Facebook"),
+        ("RF2", "API ไม่รับ 1 ชม. -> ส่งแบบ 5 นาทีเดิมทันที (r210)", "_r210_selftest", ("ttl",), ("truthy", ""),
+         "ลูกค้าต้องได้คำตอบจริง ไม่ใช่ข้อความสำรอง"),
+        ("RF3", "เครดิตหมด (400) ไม่ยิงซ้ำ (r210)", "_r210_selftest", ("credit",), ("truthy", ""),
+         "เบรกเกอร์เครดิต r98 ต้องทำงานเหมือนเดิม"),
+        ("RF4", "ราคาใน log ตรงราคาจริง (r210)", "_r210_selftest", ("price",), ("truthy", ""),
+         "Sonnet 5 = $2/$10 · เขียน 1 ชม. = 2 เท่า (เดิม log คิด $3/$15)"),
+    ])
+    print("[R210] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R210 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
