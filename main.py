@@ -21374,6 +21374,187 @@ except Exception as _e:
     print("[R212 EXAM ERROR] " + str(_e))
 
 
+# ======================================================
+# r213 (25 ธ.ค. 2026 · Growth Loop อัตโนมัติ) — ชื่อลูกค้าที่ขุดจากบทสนทนา ไม่เอาประโยคตอบคำถามมาเป็นชื่อ
+# ======================================================
+# อาการ (log จริง 24 ธ.ค. · [NAME LOG] 9 ครั้ง ผิด 8): ชื่อในชีตกลายเป็น
+#   'มีหนี้บัตรเครดิต' · 'ตกเดือนประมาณ' · 'บุคคล' · 'เหมือนเราทำเรื่องกู้เงิน' · 'แต่พี่อายุเยอะแล้ว' · 'พ่อ' ฯลฯ
+#   ทั้งที่ลูกค้าพิมพ์ชื่อจริงมากับเบอร์ ('ชื่อ นามสกุล\n08x…' / '08x… พี่ <ชื่อ>')
+# สาเหตุ: (1) คำว่า 'สินเชื่อ' มี 'ชื่อ' อยู่ข้างใน -> บอทถามหนี้ 'บัตร/สินเชื่อ/บ้าน' ถูกนับว่า "เพิ่งถามชื่อ"
+#             และ 'สินเชื่อบุคคล' ถูกอ่านเป็น 'ชื่อ บุคคล'
+#         (2) ข้อความที่มีตัวเลข 6 หลัก (ยอดเงิน 200000 / 25000-26000) ถูกนับว่าเป็นข้อความที่มีเบอร์
+#         (3) เจอชื่อผิดก่อน = จบ ไม่ดูชื่อที่มากับเบอร์ทีหลัง · ชื่อ+นามสกุล 2 คำกับเบอร์ไม่เก็บ
+# แก้: ขุดชื่อใหม่ — ชื่อที่มากับเบอร์จริง/คำว่า 'ชื่อ X' (ไม่ใช่ 'เชื่อ') มาก่อน · คำตอบหลังถูกถามชื่อจริงๆ ทีหลัง
+#      ทุกชื่อผ่านตัวกรองคำตอบทั่วไป (หนี้/เงิน/อายุ/พ่อ/แม่/รถ…) · ตัวกรองเดียวกันครอบทางรับชื่อของ r166
+# ไม่แตะถ้อยคำ/เกณฑ์/เกรด/โครงชีต · ปิด: R213_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ eed20fc (r212)
+_R213_OFF = os.environ.get("R213_OFF", "") == "1"
+_R213_STATS = {"skip": 0, "pick": 0}
+_R213_JUNK_IN = ("หนี้", "บัตร", "เครดิต", "กู้", "เงิน", "เดือน", "ประมาณ", "อายุ", "เข้าใจ", "เหมือน", "แล้ว",
+                 "แต่", "เรื่อง", "ทำงาน", "ธุรกิจ", "บริษัท", "ลงทุน", "เช่า", "ซื้อ", "ขาย", "หลัง", "ก่อน",
+                 "ตอน", "ช่วง", "ตลอด", "ทุกวัน", "เลิกงาน", "ครับ", "ค่ะ")
+_R213_JUNK_EQ = ("พ่อ", "แม่", "บุคคล", "แฟน", "พี่", "น้อง", "ลูก", "สามี", "ภรรยา", "รถ", "บ้าน", "คอนโด",
+                 "ใช่", "ถูก", "ตรง", "ค้าขาย", "ประจำ", "อิสระ", "ส่วนตัว", "พนักงาน", "ราชการ", "คนเดียว",
+                 "เดี่ยว", "กทม", "กรุงเทพ", "ต่างจังหวัด", "งง", "อ่อ", "ออ", "เค", "มี", "คน", "เอง")
+_R213_TITLES = ("พี่", "คุณ", "น้อง", "เฮีย", "เจ๊", "ป้า", "ลุง", "น้า", "อา", "ครู", "หมอ")
+_R213_SAYNAME = re.compile(r"(?<!เ)ชื่อ(?:เล่น)?\s*(?:ว่า)?\s*([A-Za-zก-๙][A-Za-zก-๙์ิีึืุูัํ็่้๊๋]{1,24})")
+_R213_ASKNAME = re.compile(r"(?<!เ)ชื่อ(?!\s*โครงการ)")
+
+
+def _r213_ok(name):
+    """ชื่อที่ได้มา 'น่าจะเป็นชื่อคนจริง' ไหม — เข้มไว้ก่อน เก็บผิดแย่กว่าไม่เก็บ"""
+    n = str(name or "").strip()
+    toks = n.split()
+    if not toks or len(toks) > 2:
+        return False
+    if len(toks) == 1 and len(n) > 12:
+        return False
+    if any(len(w) > 20 for w in toks) or any(w in _R213_JUNK_EQ for w in toks):
+        return False
+    return not any(k in n for k in _R213_JUNK_IN)
+
+
+def _r213_from_phone_msg(t):
+    """ชื่อที่พิมพ์มากับเบอร์: ทางเดิม (คำเดียว) + 'ชื่อ นามสกุล' + 'พี่ <ชื่อ>'"""
+    nm = _bl9._name_from_contact_msg(t)
+    if nm:
+        return nm if _r213_ok(nm) else ""
+    if _R213_ASKNAME.search(t):
+        return ""
+    rest = re.sub(r"[0-9+\-\s\.]{6,}", " ", str(t))
+    if re.search(r"[0-9@:/]", rest):
+        return ""
+    toks = [_bl9._clean_name_token(w) for w in rest.split()]
+    toks = [w for w in toks if w and w not in _bl9._NAME_PARTICLES]
+    if len(toks) != 2:
+        return ""
+    if toks[0] in _R213_TITLES:
+        cand = toks[0] + toks[1]
+        return cand if (_bl9._looks_like_name(toks[1]) and _r213_ok(toks[1])) else ""
+    cand = toks[0] + " " + toks[1]
+    return cand if (all(_bl9._looks_like_name(w) for w in toks) and _r213_ok(cand)) else ""
+
+
+def _r213_turns(state, user_id):
+    """[(ข้อความลูกค้า, ฝั่งเราเพิ่งถามชื่อไหม)] จากล็อกเซลรับช่วง แล้วต่อด้วยบทสนทนาที่บอทจำไว้"""
+    out = []
+    for src, who, txt, cust in (((state or {}).get("handover_log") or [], "w", "t", "cust"),
+                                (_bl9._conversations.get(user_id) or [], "role", "content", "user")):
+        prev = False
+        for it in src:
+            t = str(it.get(txt) or "").strip()
+            if it.get(who) == cust:
+                if t:
+                    out.append((t, prev))
+                prev = False
+            else:
+                prev = bool(_R213_ASKNAME.search(t))
+    return out
+
+
+def _r213_name_from_log(state, user_id=""):
+    if _R213_OFF:
+        return _R213_BASE_NAMELOG(state, user_id)
+    try:
+        turns = _r213_turns(state, user_id)
+        for t, _a in turns:                       # ชั้น 1: มากับเบอร์จริง / บอก 'ชื่อ X' ตรงๆ
+            nm = ""
+            if _bl9._looks_like_phone(t):
+                nm = _r213_from_phone_msg(t)
+            if not nm:
+                g = _R213_SAYNAME.search(t)
+                if g:
+                    c = _bl9._clean_name_token(g.group(1))
+                    nm = c if (_bl9._looks_like_name(c) and _r213_ok(c)) else ""
+            if nm:
+                _R213_STATS["pick"] += 1
+                return nm
+        for t, asked in turns:                    # ชั้น 2: คำตอบถัดจากที่ฝั่งเราถามชื่อจริงๆ
+            if asked:
+                nm = _bl9._name_from_reply(t)
+                if nm and _r213_ok(nm):
+                    _R213_STATS["pick"] += 1
+                    return nm
+        try:
+            old = _R213_BASE_NAMELOG(state, user_id)
+            if old:
+                _R213_STATS["skip"] += 1
+                print(f"[R213 NAME SKIP] {str(user_id)[:8]}... ไม่เก็บ '{old[:30]}' เป็นชื่อ (ไม่ใช่คำตอบเรื่องชื่อ)")
+        except Exception:
+            pass
+        return ""
+    except Exception as _e:
+        print("[R213 ERROR] " + str(_e)[:100])
+        return _R213_BASE_NAMELOG(state, user_id)
+
+
+def _r213_r166_name_of(msg):
+    n = _R213_BASE_R166NAME(msg)
+    if n and not _R213_OFF and not _r213_ok(n):
+        _R213_STATS["skip"] += 1
+        print(f"[R213 NAME SKIP] คำตอบ '{str(n)[:30]}' ไม่ใช่ชื่อ — รอชื่อต่อ")
+        return ""
+    return n
+
+
+try:
+    _R213_BASE_NAMELOG = _bl9._name_from_log
+    _bl9._name_from_log = _r213_name_from_log
+    _R213_BASE_R166NAME = _r166_name_of
+    _r166_name_of = _r213_r166_name_of
+    print("[R213] ชื่อจากบทสนทนา: 'สินเชื่อ' ไม่ใช่การถามชื่อ · ยอดเงินไม่ใช่เบอร์ · ชื่อที่มากับเบอร์มาก่อน"
+          + (" · ปิดอยู่ (R213_OFF=1)" if _R213_OFF else ""))
+except Exception as _e:
+    print("[R213 INSTALL ERROR] " + str(_e))
+
+
+def _r213_selftest(case):
+    uid = "r213selftest"
+    ask_debt = "ตอนนี้มีภาระผ่อนอะไรอยู่บ้างคะ เช่น รถ บัตรเครดิต สินเชื่อ หรือบ้าน"
+    convs = {
+        "sincheua_ask": [("assistant", ask_debt), ("user", "เหมือนเราทำเรื่องกู้เงิน")],
+        "sincheua_self": [("user", "ติดบุโรบัตรเครดิต กับสินเชื่อบุคคลค่ะ")],
+        "debt_amount": [("user", "มีหนี้บัตรเครดิต 200000")],
+        "amount_then_fullname": [("user", "ตกเดือนประมาณ25000-26000ครับ"), ("user", "สมชาย ใจดี\n0812345082")],
+        "junk_then_title": [("assistant", ask_debt), ("user", "แต่พี่อายุเยอะแล้วนะ"), ("user", "081-234-5268 พี่ ต้น")],
+        "asked_name": [("assistant", "ขอชื่อที่ให้ที่ปรึกษาเรียกด้วยครับ จะได้ติดต่อถูกคนครับ"), ("user", "กิ๊กครับ")],
+        "asked_fullname": [("assistant", "ขอชื่อและเบอร์ติดต่อกลับด้วยนะคะ"), ("user", "กานต์ชนก วัฒนากุล")],
+        "say_name": [("user", "ชื่อนิชาค่ะ สนใจห้องแถวรัชดา")],
+    }
+    want = {"sincheua_ask": "", "sincheua_self": "", "debt_amount": "", "amount_then_fullname": "สมชาย ใจดี",
+            "junk_then_title": "พี่ต้น", "asked_name": "กิ๊ก", "asked_fullname": "กานต์ชนก วัฒนากุล", "say_name": "นิชา"}
+    if case == "r166_not_name":
+        return _r166_name_of("รถค่ะ") == "" and _r166_name_of("จุ๋มค่ะ") == "จุ๋ม" and _r166_name_of("คุณตาลคะ") == "ตาล"
+    try:
+        _bl9._conversations[uid] = [{"role": r, "content": c} for r, c in convs[case]]
+        return _bl9._name_from_log({}, uid) == want[case]
+    finally:
+        _bl9._conversations.pop(uid, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RI1", "'สินเชื่อ' ไม่ใช่การถามชื่อ (r213)", "_r213_selftest", ("sincheua_ask",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 29635036…: บอทถามหนี้ (มีคำว่าสินเชื่อ) ลูกค้าตอบ 'เหมือนเราทำเรื่องกู้เงิน' -> เดิมกลายเป็นชื่อลูกค้า"),
+        ("RI2", "'สินเชื่อบุคคล' ไม่ใช่ 'ชื่อ บุคคล' (r213)", "_r213_selftest", ("sincheua_self",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 30474674…: 'ติดบุโรบัตรเครดิต กับสินเชื่อบุคคลค่ะ นา…' -> เดิมชื่อ = 'บุคคล'"),
+        ("RI3", "ยอดเงิน 6 หลักไม่ใช่เบอร์ (r213)", "_r213_selftest", ("debt_amount",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 30320221…: 'มีหนี้บัตรเครดิต 200000' -> เดิมชื่อ = 'มีหนี้บัตรเครดิต'"),
+        ("RI4", "ชื่อ+นามสกุลที่มากับเบอร์ชนะข้อความยอดเงิน (r213)", "_r213_selftest", ("amount_then_fullname",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 29720911…: 'ตกเดือนประมาณ25000-26000ครับ' แล้วพิมพ์ 'ชื่อ นามสกุล\\nเบอร์' -> เดิมชื่อ = 'ตกเดือนประมาณ' (ชื่อ/เบอร์ในข้อสอบสมมติ)"),
+        ("RI5", "'เบอร์ พี่ <ชื่อ>' เก็บได้ ไม่เอาประโยคก่อนหน้า (r213)", "_r213_selftest", ("junk_then_title",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 30698287…: 'แต่พี่อายุเยอะแล้วนะ' กลายเป็นชื่อ ทั้งที่พิมพ์ 'เบอร์ พี่ <ชื่อ>' (ชื่อ/เบอร์ในข้อสอบสมมติ)"),
+        ("RI6", "ถามชื่อจริงแล้วตอบชื่อเล่น ยังเก็บ (r213)", "_r213_selftest", ("asked_name",), ("truthy", ""), "ของเดิมต้องไม่เสีย"),
+        ("RI7", "ถามชื่อ+เบอร์แล้วตอบชื่อ นามสกุล ยังเก็บ (r213)", "_r213_selftest", ("asked_fullname",), ("truthy", ""),
+         "รูปแบบเคส 39737783… 24 ธ.ค. (ชื่อในข้อสอบสมมติ) · ของเดิมต้องไม่เสีย"),
+        ("RI8", "'ชื่อนิชาค่ะ …' ยังเก็บ (r213)", "_r213_selftest", ("say_name",), ("truthy", ""), "ของเดิมต้องไม่เสีย"),
+        ("RI9", "ตอบ 'รถค่ะ' ตอนรอชื่อ ไม่ใช่ชื่อ (r213)", "_r213_selftest", ("r166_not_name",), ("truthy", ""),
+         "log จริง 24 ธ.ค. เคส 40997669…: [NAME CHAT] = รถ (ตอบเรื่องหนี้) แล้วชื่อจริงที่พิมพ์ตามมาไม่ถูกเก็บ"),
+    ])
+    print("[R213] ข้อสอบ 9 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R213 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
