@@ -21555,6 +21555,128 @@ except Exception as _e:
     print("[R213 EXAM ERROR] " + str(_e))
 
 
+# ======================================================
+# r214 (26 ธ.ค. 2026 · Growth Loop อัตโนมัติ) — ลูกค้าเล่าประวัติ "เคยโดนฟ้อง" ไม่ใช่การขู่ฟ้อง
+# ======================================================
+# อาการจาก log จริง 25 ธ.ค. 11:16 UTC เพจ …793 เคส 30262854…:
+#   'สอบถามค่ะ เคยทำ แฮรคัต /ฟ้องศาลสามารถซื้อได้มั้ยคะ' -> [ANGRY] ระดับ 2 (คำว่า 'ฟ้อง')
+#   -> แชทถูกล็อกเป็นเคสร้องเรียน 6 ชม. + ไม่มีผู้รับแจ้งเตือน = ลูกค้าถามคำถามปกติแล้วไม่มีใครตอบ
+#   ทั้งที่ r167 นับ 'ฟ้อง' เป็นคำบอกประวัติเครดิตอยู่แล้ว (สองส่วนตีความขัดกัน)
+# วิธีแก้: ครอบ detect_anger — ถ้า 'ฟ้อง' อยู่ในรูปเล่าประวัติตัวเอง (โดน/ถูก/ติด…ฟ้อง ·
+#   เคยทำ/มี/ค้าง…ฟ้อง · ฟ้อง…ซื้อ/กู้/ยื่น…ได้ไหม) และไม่มีรูปขู่ (จะฟ้อง · ฟ้องคุณ/บริษัท/เพจ ·
+#   ไปฟ้อง · แจ้งความ · ดำเนินคดี · สคบ · หลอก) -> ตัดเฉพาะคำว่า 'ฟ้อง' ออกก่อนสแกน คำอื่น (โกง คำหยาบ คืนเงิน) ยังจับเหมือนเดิม
+# ไม่แตะถ้อยคำ/เกณฑ์/เกรด/โครงชีต · ปิด: R214_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ 656fb02 (r213)
+_R214_OFF = os.environ.get("R214_OFF", "") == "1"
+_R214_STATS = {"hist": 0}
+_R214_THREAT = re.compile(
+    r"จะ\s*ฟ้อง|ไป\s*ฟ้อง|ฟ้อง\s*(?:แน่|คุณ|บริษัท|เพจ|พวก|เซล|มึง|กลับ|เรียก|ร้อง\s*(?:คุณ|บริษัท|เพจ|พวก))"
+    r"|แจ้งความ|ดำเนินคดี|สคบ|หลอก")
+_R214_HIST = re.compile(
+    r"(?:โดน|ถูก|ติด)\s*(?:ธนาคาร|แบงค์|แบงก์|บัตร[ก-๙]{0,8}|ไฟแนน[ก-๙]{0,3}|เจ้าหนี้|ศาล|คดี)?\s*ฟ้อง"
+    r"|เคย\s*(?:ทำ|มี|เป็น|ค้าง|ผิดนัด)[^\n]{0,24}?ฟ้อง"
+    r"|ฟ้อง[^\n]{0,30}?(?:ซื้อ|กู้|ยื่น|ผ่อน|ขอสินเชื่อ|ทำเรื่อง)[^\n]{0,8}?(?:ได้|ผ่าน)")
+
+
+def _r214_strip_sue(text):
+    """คืนข้อความที่ตัด 'ฟ้อง' ออก เมื่อเป็นการเล่าประวัติตัวเอง · ไม่ใช่ = คืนของเดิม"""
+    if not isinstance(text, str) or "ฟ้อง" not in text:
+        return text
+    if _R214_THREAT.search(text) or not _R214_HIST.search(text):
+        return text
+    return text.replace("ฟ้อง", " ")
+
+
+try:
+    _R214_BASE_ANGER = detect_anger
+
+    def _r214_detect_anger(text):
+        if _R214_OFF:
+            return _R214_BASE_ANGER(text)
+        try:
+            new = _r214_strip_sue(text)
+            if new is not text:
+                lvl = _R214_BASE_ANGER(new)
+                _R214_STATS["hist"] += 1
+                print(f"[R214 SUE HIST] 'ฟ้อง' = เล่าประวัติตัวเอง ไม่ใช่ขู่ฟ้อง -> ระดับ {lvl} | {str(text)[:50]!r}")
+                return lvl
+        except Exception as _e:
+            print("[R214 ANGER ERROR] " + str(_e)[:80])
+        return _R214_BASE_ANGER(text)
+
+    detect_anger = _r214_detect_anger
+    try:
+        import wec_calm as _wc214
+        _wc214.detect_anger = _r214_detect_anger
+    except Exception:
+        pass
+    print("[R214] 'เคยโดนฟ้อง/ฟ้องศาล…ซื้อได้ไหม' = ประวัติลูกค้า ไม่ล็อกแชทเป็นเคสร้องเรียน (ขู่ฟ้องยังจับ)"
+          + (" · ปิดอยู่ (R214_OFF=1)" if _R214_OFF else ""))
+except Exception as _e:
+    print("[R214 INSTALL ERROR] " + str(_e))
+
+
+def _r214_selftest(which):
+    real = "สอบถามค่ะ เคยทำ แฮรคัต /ฟ้องศาลสามารถซื้อได้มั้ยคะ"
+    try:
+        if which == "hist":
+            return (detect_anger(real) == 0
+                    and detect_anger("เคยโดนแบงค์ฟ้อง ตอนนี้จ่ายหมดแล้ว กู้ได้ไหมคะ") == 0
+                    and detect_anger("ติดบูโร ถูกฟ้องบัตรเครดิตค่ะ") == 0)
+        if which == "threat":
+            return (detect_anger("ถ้าไม่คืนเงินจะฟ้องนะ") == 2
+                    and detect_anger("ฟ้องแน่ เตรียมตัวไว้") == 2
+                    and detect_anger("เดี๋ยวไปฟ้อง สคบ") == 2
+                    and detect_anger("ฟ้องได้ไหมแบบนี้") == 2
+                    and detect_anger("โดนหลอกแบบนี้ฟ้องนะ") == 2
+                    and detect_anger("เคยโดนฟ้อง แต่พวกคุณโกงชัดๆ") == 2
+                    and detect_anger("เคยโดนฟ้อง ขอเงินคืนด้วย") == 1)
+    except Exception as _e:
+        print("[R214 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    tag = "__R214" + str(time.time_ns() % 10 ** 9) + "__"
+    P = "100899675332209"
+    sk = P + ":" + tag
+    try:
+        eng = CalmBotEngine()
+        eng._send_to_sheets = lambda *a, **k: None
+        eng._get_fb_name = lambda *a, **k: ""
+        _key = _bl9.ANTHROPIC_API_KEY
+        _bl9.ANTHROPIC_API_KEY = ""
+        _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                            "awaiting": "income", "page_id": P, "chat_name": "t",
+                            "last_seen": int(time.time()), "psid": tag}
+        try:
+            eng.process(real, tag, page_id=P)
+            st = _lead_states.get(sk) or {}
+            return (not st.get("angry") and not st.get("handover")
+                    and "🔴 เคสร้องเรียน" not in (st.get("signals") or []))
+        finally:
+            _bl9.ANTHROPIC_API_KEY = _key
+    except Exception as _e:
+        print("[R214 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        try:
+            _lead_states.pop(sk, None)
+            _bl9._conversations.pop(tag, None)
+        except Exception:
+            pass
+
+
+try:
+    _R124_EXAM.extend([
+        ("RJ1", "'เคยทำแฮร์คัท/ฟ้องศาล ซื้อได้ไหม' ไม่ใช่เคสร้องเรียน (r214)", "_r214_selftest", ("hist",), ("truthy", ""),
+         "log จริง 25 ธ.ค. เคส 30262854…: 'สอบถามค่ะ เคยทำ แฮรคัต /ฟ้องศาลสามารถซื้อได้มั้ยคะ' -> เดิม [ANGRY] ระดับ 2"),
+        ("RJ2", "ลูกค้าเล่าว่าเคยโดนฟ้อง แชทไม่ถูกล็อก บอทคุยต่อ (r214)", "_r214_selftest", ("engine",), ("truthy", ""),
+         "ข้อความจริงเดียวกัน เล่นผ่าน engine: ต้องไม่ติด handover/ธงเคสร้องเรียน"),
+        ("RJ3", "ขู่ฟ้อง/ฟ้อง สคบ/โกง ยังจับระดับ 2 (r214)", "_r214_selftest", ("threat",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย: 'จะฟ้อง' 'ฟ้องแน่' 'ไปฟ้อง สคบ' 'ฟ้องได้ไหม' ยังเป็นระดับ 2 · 'ขอเงินคืน' ยังระดับ 1"),
+    ])
+    print("[R214] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R214 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
