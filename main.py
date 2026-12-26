@@ -21677,6 +21677,178 @@ except Exception as _e:
     print("[R214 EXAM ERROR] " + str(_e))
 
 
+# ======================================================
+# r215 (27 ธ.ค. 2026 · Growth Loop อัตโนมัติ) — แก้ตัวเลขหลังทวน 'ค่าบ้าน X + ค่าน้ำค่าไฟ Y' ไม่ทับรายได้ · ชื่อหลังเคสจบไม่ใช่ประโยคทั่วไป
+# ======================================================
+# อาการ (log จริง 26 ธ.ค.):
+#  (ก) 12:07 UTC เพจ …634 เคส 41138807… รายได้ 33,000 · [R163] ทวน 'ผ่อนอยู่เดือนละ 10,000' -> ลูกค้าแก้
+#      'ค่าบ้าน 8300 + ค่าน้ำค่าไฟ1000' -> [R163] เก็บ 'รายได้ 8300 ผ่อน 1000' (เลขมาก = รายได้ เลขน้อย = ผ่อน) -> เกรด X
+#  (ข) 08:52 UTC เคส 29529059… [NAME CHAT] = 'ภาระเยอะ' · 12:53 UTC เคส 29474115… [NAME CHAT] = 'ตามนี้เลย'
+#      เคสหลังลูกค้าพิมพ์ชื่อมากับเบอร์แล้ว ('08x… ตวงค่ะ') แต่มีอักขระล่องหน (zero-width) คั่นหลังเบอร์
+#      -> ตัวอ่านชื่อที่มากับเบอร์อ่านไม่ออก -> บอทถามชื่อซ้ำ -> 'ตามนี้เลยค่ะ' ถูกเก็บเป็นชื่อลงชีต
+# แก้: (1) ข้อความแก้ตัวเลขที่ไม่มีคำรายได้ + เป็นรายการค่าใช้จ่าย/หนี้ + ทุกเลขน้อยกว่ารายได้เดิม = แก้ยอดผ่อนอย่างเดียว
+#          (ใช้ตัวอ่านยอดผ่อนเดิม _r200_late_debt ซึ่งไม่นับค่าน้ำค่าไฟ) รายได้ไม่ถูกแตะ
+#      (2) ตัดอักขระล่องหนออกจากข้อความลูกค้าก่อนเข้า engine (ชั้นนอกสุด)
+#      (3) คำตอบหลังเคสจบที่เป็นประโยคทั่วไป ('ภาระเยอะ' 'ตามนี้เลย' 'ขอบคุณ' …) ไม่เก็บเป็นชื่อ
+# ไม่แตะถ้อยคำ/เกณฑ์/เกรด/โครงชีต · ปิด: R215_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ b9da3f3 (r214)
+_R215_OFF = os.environ.get("R215_OFF", "") == "1"
+_R215_STATS = {"debt": 0, "zw": 0, "name": 0}
+_R215_ZW = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+_R215_INCWORD = re.compile(r"เงินเดือน|งด|รายได้|รายรับ|ฐาน|ตำแหน่ง|โอที|คอม")
+_R215_NOTNAME_IN = ("ภาระ", "เยอะ", "ตามนี้", "ตามนั้น", "ตามที่", "ตามเบอร์", "ข้างบน", "ด้านบน", "เหมือนเดิม",
+                    "ขอบคุณ", "ขอบใจ", "สวัสดี", "โอเค", "ไม่มี", "ไม่ได้", "ไม่ใช่", "ได้เลย", "รับทราบ", "เบอร์")
+
+
+def _r215_debt_only_fix(st, msg):
+    """ข้อความแก้ตัวเลขเป็น 'รายการหนี้/ค่าใช้จ่าย' ล้วน -> คืนยอดผ่อนใหม่ · ไม่เข้าเงื่อนไข = None"""
+    d = (st or {}).get("data") or {}
+    t = str(msg or "")
+    if _R215_INCWORD.search(t) or _r162_split(t):
+        return None
+    if re.search(r"ผ่อน|หนี้|ภาระ|ค่างวด|บัตร", t) or re.search(r"\d\s*(?:-|–|~|ถึง)\s*\d", t):
+        return None                                  # มีคำหนี้ชัด/เป็นช่วงตัวเลข = ทางเดิมอ่านถูกอยู่แล้ว
+    nums = _bl9._all_amounts(t)
+    inc = _r163_inc_of(d)
+    if len(nums) < 2 or not inc or not all(n < inc for n in nums):
+        return None
+    return _r200_late_debt(t)
+
+
+def _r215_apply_fix(eng, st, msg):
+    if not _R215_OFF:
+        try:
+            dv = _r215_debt_only_fix(st, msg)
+            if dv:
+                d = st.setdefault("data", {})
+                d["debt"] = str(msg)[:200]
+                d["debt_baht"] = int(dv)
+                d.pop("high_burden", None)
+                try:
+                    eng._flag_high_burden(d, st)
+                except Exception as _e:
+                    print("[R215 FLAG ERROR] " + str(_e)[:80])
+                eng._add_signal(st, "✏️ ลูกค้าแก้ตัวเลขหลังบอททวน: รายได้ " + f"{_r163_inc_of(d):,}"
+                                + " · ผ่อน " + f"{_r163_debt_of(d):,}" + " (r215)")
+                _R215_STATS["debt"] += 1
+                print(f"[R215 DEBT ONLY] แก้เฉพาะยอดผ่อน {int(dv):,} · รายได้คงเดิม {_r163_inc_of(d):,} | '{str(msg)[:50]}'")
+                return True
+        except Exception as _e:
+            print("[R215 FIX ERROR] " + str(_e)[:100])
+    return _R215_BASE_FIX(eng, st, msg)
+
+
+def _r215_r166_name_of(msg):
+    n = _R215_BASE_R166NAME(msg)
+    try:
+        if n and not _R215_OFF and (any(k in n for k in _R215_NOTNAME_IN) or n.endswith("เลย")):
+            _R215_STATS["name"] += 1
+            print(f"[R215 NAME SKIP] คำตอบ '{str(n)[:30]}' เป็นประโยคทั่วไป ไม่ใช่ชื่อ — รอชื่อต่อ")
+            return ""
+    except Exception as _e:
+        print("[R215 NAME ERROR] " + str(_e)[:80])
+    return n
+
+
+_R215_BASE_PROCESS = CalmBotEngine.process
+
+
+def _process_r215(self, user_message, user_id, *a, **k):
+    try:
+        if not _R215_OFF and isinstance(user_message, str) and _R215_ZW.search(user_message):
+            user_message = _R215_ZW.sub("", user_message)
+            _R215_STATS["zw"] += 1
+    except Exception as _e:
+        print("[R215 ZW ERROR] " + str(_e)[:80])
+    return _R215_BASE_PROCESS(self, user_message, user_id, *a, **k)
+
+
+try:
+    _R215_BASE_FIX = _r163_apply_fix
+    _r163_apply_fix = _r215_apply_fix
+    _R215_BASE_R166NAME = _r166_name_of
+    _r166_name_of = _r215_r166_name_of
+    CalmBotEngine.process = _process_r215
+    print("[R215] แก้ตัวเลขหลังทวน: รายการค่าบ้าน/ค่าน้ำไฟ = ยอดผ่อน ไม่ทับรายได้ · ตัดอักขระล่องหน · ประโยคทั่วไปไม่ใช่ชื่อ"
+          + (" · ปิดอยู่ (R215_OFF=1)" if _R215_OFF else ""))
+except Exception as _e:
+    print("[R215 INSTALL ERROR] " + str(_e))
+
+
+def _r215_selftest(which):
+    try:
+        if which == "name":
+            return (_r166_name_of("ภาระเยอะ") == "" and _r166_name_of("ตามนี้เลยค่ะ") == ""
+                    and _r166_name_of("ขอบคุณค่ะ") == "")
+        if which == "name_keep":
+            return (_r166_name_of("อิมมี่") == "อิมมี่" and _r166_name_of("กิ๊กครับ") == "กิ๊ก"
+                    and _r166_name_of("ตวงค่ะ") == "ตวง")
+    except Exception as _e:
+        print("[R215 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    eng = CalmBotEngine()
+    eng._send_to_sheets = lambda *a, **k: None
+    eng._get_fb_name = lambda *a, **k: ""
+    P = "102444118935634"
+    U = "__R215_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk = P + ":" + U
+    _key = _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                        "awaiting": "income", "page_id": P, "chat_name": "" if which == "zw" else "t",
+                        "last_seen": int(time.time()), "psid": U}
+
+    def say(t):
+        out = eng.process(t, U, page_id=P)
+        return str(out[0] if isinstance(out, tuple) else out)
+    try:
+        if which == "zw":
+            say("งานประจำ\u200bค่ะเงินเดือน\u200b 60000 ค่ะ")
+            say("ไม่มีภาระค่ะ")
+            say("44\u200b ค่ะ")
+            say("081-234-5878\u200b ตวงค่ะ")
+            st = _lead_states.get(sk) or {}
+            return st.get("chat_name") == "ตวง" or st.get("fb_name") == "ตวง"
+        say("ทำงานประจำที่ชลบุรี 33,000 ครับ")
+        r0 = say("ผ่อนรถ 6,000 บ้าน 4,000")
+        if "ขอทวนตัวเลข" not in r0:
+            return False
+        if which == "house":
+            say("ค่าบ้าน 8300 + ค่าน้ำค่าไฟ1000")
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return _r163_inc_of(d) == 33000 and d.get("debt_baht") == 8300 and not d.get("high_burden")
+        if which == "inc_debt_pair":          # ของเดิม: เลขคู่ที่มีเลข >= รายได้เดิม ยังอ่านเป็น รายได้+ผ่อน
+            say("45000 รถ 8000")
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return d.get("income_baht") == 45000 and d.get("debt_baht") == 8000
+        return False
+    except Exception as _e:
+        print("[R215 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None)
+        _conversations.pop(U, None)
+        _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RK1", "แก้ตัวเลข 'ค่าบ้าน 8300 + ค่าน้ำค่าไฟ1000' = ผ่อน 8,300 รายได้คงเดิม (r215)", "_r215_selftest", ("house",), ("truthy", ""),
+         "log จริง 26 ธ.ค. เคส 41138807…: รายได้ 33,000 -> เดิม [R163] เก็บ 'รายได้ 8300 ผ่อน 1000' เกรด X"),
+        ("RK2", "'ภาระเยอะ' / 'ตามนี้เลยค่ะ' หลังเคสจบ ไม่เก็บเป็นชื่อ (r215)", "_r215_selftest", ("name",), ("truthy", ""),
+         "log จริง 26 ธ.ค. เคส 29529059… [NAME CHAT] = ภาระเยอะ · เคส 29474115… [NAME CHAT] = ตามนี้เลย"),
+        ("RK3", "ชื่อมากับเบอร์ที่มีอักขระล่องหนคั่น เก็บชื่อได้ (r215)", "_r215_selftest", ("zw",), ("truthy", ""),
+         "log จริง 26 ธ.ค. เคส 29474115…: 'xxx-xxx-878\\u200b ตวงค่ะ' -> เดิมไม่ได้ชื่อ บอทถามชื่อซ้ำ (เบอร์ในข้อสอบเป็นเบอร์สมมติ)"),
+        ("RK4", "ชื่อเล่นจริงหลังเคสจบยังเก็บได้ (r215)", "_r215_selftest", ("name_keep",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย: 'อิมมี่' 'กิ๊กครับ' 'ตวงค่ะ'"),
+        ("RK5", "แก้ตัวเลขแบบ 'รายได้ใหม่ + ผ่อน' ยังอ่านเหมือนเดิม (r215)", "_r215_selftest", ("inc_debt_pair",), ("truthy", ""),
+         "'45000 รถ 8000' มีเลขไม่น้อยกว่ารายได้เดิม = ทางเดิม (รายได้ 45,000 ผ่อน 8,000)"),
+    ])
+    print("[R215] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R215 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
