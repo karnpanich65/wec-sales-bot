@@ -21849,6 +21849,184 @@ except Exception as _e:
     print("[R215 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r216 — 28 ธ.ค. 2569 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์)
+# อาการจาก log จริง 27 ธ.ค.:
+#   (ก) เคส 29477585… บอทถามยอดหนี้คงเหลือรวม ลูกค้าตอบ 'เงินเดือนผมจริงๆ75000'
+#       -> เก็บเป็น "ยอดหนี้รวม 75,000" ส่วนรายได้ค้างที่ 50,000 (ข้อมูลเข้าชีตผิดสองช่อง)
+#   (ข) เคส 30564653… บอทถามยอดหักสหกรณ์ ลูกค้าตอบ 'เดือนละหมื่นหกเลยครับ' (ไม่มีตัวเลข)
+#       -> ช่องสหกรณ์อ่านแต่ตัวเลขอารบิก = ทิ้งคำตอบ ถามยอดผ่อนซ้ำ แล้วเก็บได้แค่ 7,791
+# วิธีแก้:
+#   (ก) ตอนรอยอดหนี้รวม ถ้าข้อความเป็นการบอก "รายได้ของตัวเอง" ล้วน (ไม่มีคำหนี้/คนอื่น)
+#       -> ไม่เก็บเป็นยอดหนี้รวม · แก้รายได้ด้วยทางเดิมของ r163 · ตอบด้วยข้อความเดิมของระบบ
+#   (ข) ตอนรอคำตอบสหกรณ์ ถ้าไม่มีตัวเลขอารบิกแต่เป็นจำนวนเงินตัวหนังสือ (หมื่นหก/สองหมื่น)
+#       -> เติมตัวเลขต่อท้ายข้อความก่อนเข้า engine ให้ช่องสหกรณ์อ่านได้
+# ย้อนกลับ: ตั้ง R216_OFF=1 หรืออัปโหลด main.py ของ commit f01a9af (r215)
+# ============================================================================
+_R216_OFF = os.environ.get("R216_OFF", "") == "1"
+_R216_STATS = {"inc": 0, "coop": 0}
+_R216_INCW = re.compile(r"เงินเดือน|รายได้|รายรับ")
+_R216_DEBTW = re.compile(r"หนี้|ผ่อน|ค้าง|คงเหลือ|ยอด|กู้|บัตร|สินเชื่อ|งวด|ปิด|ภาระ")
+_R216_OTHERW = re.compile(r"ร่วม|แฟน|สามี|ภรรยา|เมีย|ผัว|พ่อ|แม่|พี่|น้อง|ลูก|เขา|หลาน|คู่|ญาติ")
+_R216_UNITW = re.compile(r"พัน|หมื่น|แสน|ล้าน")
+
+
+def _r216_own_income(msg):
+    """ข้อความบอกรายได้ของตัวเองล้วนๆ -> คืนตัวเลขรายได้ · ไม่ใช่ = None"""
+    t = str(msg or "")
+    if not _R216_INCW.search(t) or _R216_DEBTW.search(t) or _R216_OTHERW.search(t):
+        return None
+    if re.search(r"0[0-9]{8,9}", t.replace("-", "").replace(" ", "")):
+        return None
+    v = _bl9._parse_income(t)
+    if v and 5000 <= int(v) <= 2_000_000:
+        return int(v)
+    return None
+
+
+_R216_BASE_CONSUME = _r89_consume_total
+
+
+def _r89_consume_total(self, msg, user_id, state, bucket, is_new):
+    try:
+        if not _R216_OFF and isinstance(state, dict):
+            inc_new = _r216_own_income(msg)
+            if inc_new:
+                data = state.setdefault("data", {})
+                old = _r163_inc_of(data)
+                state.pop("_r89_wait_debt_total", None)
+                resume = state.pop("_r89_resume", None) or []
+                _r163_apply_fix(self, state, str(msg))
+                data["debt_total_baht"] = None      # ถามแล้ว ไม่ได้ยอดหนี้รวม — ทางเดิม: ไม่ถามซ้ำรอบนี้
+                try:
+                    self._add_signal(state, f"ถามยอดหนี้รวม ลูกค้าตอบเป็นรายได้: {str(msg)[:60]} "
+                                            f"(รายได้ {old:,} -> {_r163_inc_of(data):,}) — เซลยืนยันยอดหนี้รวมตอนโทร")
+                except Exception:
+                    pass
+                _R216_STATS["inc"] += 1
+                still = data.get("high_burden") or data.get("low_income")
+                print(f"[R216 INC FIX] {str(user_id)[:8]}… ตอบยอดหนี้รวมด้วยรายได้ -> รายได้ {old:,} -> "
+                      f"{_r163_inc_of(data):,} · ไม่เก็บเป็นยอดหนี้รวม"
+                      + (" · ยังติดเกณฑ์" if still else " · ไม่ติดแล้ว"))
+                if not still:
+                    if state.get("awaiting") in ("co_borrower", "co_income", "co_debt", "co_self_emp"):
+                        state["awaiting"] = None
+                    return _R89_BASE_DECIDE(self, "ครับ", user_id, state, bucket, is_new)
+                if resume and str(resume[0]).startswith(("ขอบคุณ", "รับทราบ")):
+                    return resume, None
+                return (["รับทราบครับ"] + resume) if resume else ["รับทราบครับ"], None
+    except Exception as _e:
+        print("[R216 INC ERROR] " + str(_e)[:100])
+    return _R216_BASE_CONSUME(self, msg, user_id, state, bucket, is_new)
+
+
+_R216_BASE_PROCESS = CalmBotEngine.process
+
+
+def _process_r216(self, user_message, user_id, *a, **k):
+    try:
+        if not _R216_OFF and isinstance(user_message, str) and _R216_UNITW.search(user_message):
+            _pid = k.get("page_id") or (a[2] if len(a) > 2 else "")
+            _sk = (str(_pid) + ":" + str(user_id)) if _pid else str(user_id)
+            _st = _lead_states.get(_sk)
+            if (_st and _st.get("awaiting") == "coop" and not _st.get("bot_off") and not _st.get("handover")
+                    and not _bl9._all_amounts(user_message) and not _bl9._says_no_debt(user_message)):
+                _v = _bl9._parse_debt_monthly(user_message)
+                if _v and 300 <= int(_v) <= 50_000_000:
+                    user_message = user_message.rstrip() + " " + str(int(_v))
+                    _R216_STATS["coop"] += 1
+                    print(f"[R216 COOP WORD] {str(user_id)[:8]}… ยอดสหกรณ์เป็นตัวหนังสือ -> อ่านเป็น {int(_v):,}")
+    except Exception as _e:
+        print("[R216 COOP ERROR] " + str(_e)[:100])
+    return _R216_BASE_PROCESS(self, user_message, user_id, *a, **k)
+
+
+try:
+    CalmBotEngine.process = _process_r216
+    print("[R216] ตอบยอดหนี้รวมด้วย 'เงินเดือนจริงๆ X' = แก้รายได้ ไม่เก็บเป็นหนี้รวม · ยอดสหกรณ์เป็นตัวหนังสือ (หมื่นหก) อ่านได้"
+          + (" · ปิดอยู่ (R216_OFF=1)" if _R216_OFF else ""))
+except Exception as _e:
+    print("[R216 INSTALL ERROR] " + str(_e))
+
+
+def _r216_selftest(which):
+    if which == "own_inc_fn":
+        try:
+            return (_r216_own_income("เงินเดือนผมจริงๆ75000") == 75000
+                    and _r216_own_income("ผู้กู้ร่วมมีเงินเดือน2หมื่น") is None
+                    and _r216_own_income("หนี้รวม 300000") is None
+                    and _r216_own_income("3 แสน") is None)
+        except Exception as _e:
+            print("[R216 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+            return False
+    eng = CalmBotEngine()
+    eng._send_to_sheets = lambda *a, **k: None
+    eng._get_fb_name = lambda *a, **k: ""
+    P = "102444118935634"
+    U = "__R216_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk = P + ":" + U
+    _key = _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                        "awaiting": "income", "page_id": P, "chat_name": "t",
+                        "last_seen": int(time.time()), "psid": U}
+
+    def say(t):
+        out = eng.process(t, U, page_id=P)
+        return str(out[0] if isinstance(out, tuple) else out)
+    try:
+        if which in ("inc", "total_keep"):
+            say("อายุ49 ทำงานประจำ เงินเดือน50,000+")
+            say("บ้าน1หลังรถ1คันรวม3หมื่น-4หมื่น")
+            say("ถูก")
+            st = _lead_states.get(sk) or {}
+            if not st.get("_r89_wait_debt_total"):
+                return False
+            if which == "inc":
+                say("เงินเดือนผมจริงๆ75000")
+                d = (_lead_states.get(sk) or {}).get("data") or {}
+                return _r163_inc_of(d) == 75000 and not d.get("debt_total_baht") and d.get("debt_baht") == 40000
+            say("ประมาณ 3 แสนครับ")              # ของเดิม: คำตอบยอดหนี้รวมจริงยังเก็บได้
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return d.get("debt_total_baht") == 300000 and _r163_inc_of(d) == 50000
+        if which in ("coop", "coop_digit"):
+            say("ประจำครับ เดือนละ 27600 ครับ")
+            say("มีรถกับบัตรเครดิต และสหกรณ์ครับ")
+            st = _lead_states.get(sk) or {}
+            if st.get("awaiting") != "coop":
+                return False
+            say("เดือนละหมื่นหกเลยครับ" if which == "coop" else "เดือนละ 16000 ครับ")
+            d = (_lead_states.get(sk) or {}).get("data") or {}
+            return d.get("coop_monthly") == 16000 and (d.get("debt_baht") or 0) >= 16000
+        return False
+    except Exception as _e:
+        print("[R216 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None)
+        _conversations.pop(U, None)
+        _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RL1", "ตอบยอดหนี้รวมด้วย 'เงินเดือนผมจริงๆ75000' = แก้รายได้ ไม่เก็บเป็นหนี้รวม (r216)", "_r216_selftest", ("inc",), ("truthy", ""),
+         "log จริง 27 ธ.ค. เคส 29477585…: รายได้ 50,000 ผ่อน 40,000 -> เดิมเก็บ 'ยอดหนี้รวม 75,000' รายได้ค้าง 50,000"),
+        ("RL2", "ยอดหักสหกรณ์ 'เดือนละหมื่นหกเลยครับ' (ตัวหนังสือ) เก็บได้ 16,000 (r216)", "_r216_selftest", ("coop",), ("truthy", ""),
+         "log จริง 27 ธ.ค. เคส 30564653…: เดิมทิ้งคำตอบ ถามยอดผ่อนซ้ำ แล้วเก็บได้แค่ 7,791"),
+        ("RL3", "คำตอบยอดหนี้รวมจริง 'ประมาณ 3 แสนครับ' ยังเก็บเหมือนเดิม (r216)", "_r216_selftest", ("total_keep",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย: ยอดหนี้รวม 300,000 รายได้คงเดิม 50,000"),
+        ("RL4", "ยอดหักสหกรณ์เป็นตัวเลข 'เดือนละ 16000' ยังเก็บเหมือนเดิม (r216)", "_r216_selftest", ("coop_digit",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+        ("RL5", "ตัวแยก 'รายได้ตัวเอง': รายได้ผู้กู้ร่วม/ยอดหนี้ ไม่นับ (r216)", "_r216_selftest", ("own_inc_fn",), ("truthy", ""),
+         "'ผู้กู้ร่วมมีเงินเดือน2หมื่น' (ข้อความถัดไปของเคส 29477585…) ต้องไม่ทับรายได้ลูกค้า"),
+    ])
+    print("[R216] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R216 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
