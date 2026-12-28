@@ -22027,6 +22027,133 @@ except Exception as _e:
     print("[R216 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r217 — 28 ธ.ค. 2569 (Gift: "ทำแล้วดีขึ้นก็ทำเลย") — Chat_Log ห้ามเงียบแบบไม่มีใครรู้
+# อาการ: 19–28 ธ.ค. Chat_Log ทุกเพจแทบไม่ขึ้นแถว (ข้อความเข้า ~900/วัน) แต่ log บอทไม่มี error เลย
+# สาเหตุ: Apps Script คืน HTTP 200 เสมอ แม้ข้างในปฏิเสธ — body เป็น
+#   {"ok":false,"err":"Exception: คุณใช้พื้นที่เก็บข้อมูลพร็อพเพอร์ตี้เกินโควต้าแล้ว…"}
+#   _r161_classify ดูแค่ status 200 = นับว่าสำเร็จ (ซ้ำรอย 23 ส.ค. · LL-061)
+# แก้: อ่าน body ของคำตอบ 200 — ถ้า ok:false / status:error
+#   1) พิมพ์ [PERSIST BODY] ให้เห็นใน log ทันที + นับใน /health/persist (body_err · last_body_err)
+#   2) error แบบชั่วคราว (โควตา/ล็อก/เวลา) -> เข้าคิวลองใหม่ 1·3·10·30 นาทีของ r161 เดิม
+#      error แบบอื่น -> ไม่ยิงซ้ำ (กันแถวซ้ำ) แต่ไม่นับว่าสำเร็จ
+# ไม่แตะ: payload · ถ้อยคำ · เกณฑ์เกรด · การแจกเคส · ทางยิงลีดเต็ม
+# ปิด: R217_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ commit c5fab30 (r216)
+# ======================================================================
+_R217_OFF = os.environ.get("R217_OFF", "") == "1"
+_R217_TEMP = re.compile(r"โควต้า|โควตา|quota|พร็อพเพอร์ตี้|too many|simultaneous|lock|timed? ?out|try again|ลองอีกครั้ง|Service error|unavailable", re.I)
+_r161_classify_r216 = _r161_classify
+try:
+    _R161_STATS.setdefault("body_err", 0)
+    _R161_STATS.setdefault("last_body_err", "")
+except Exception:
+    pass
+
+
+def _r217_body_err(resp):
+    """คืนข้อความ error ใน body ของคำตอบ 200 · ไม่มี error คืน ''"""
+    try:
+        t = str(getattr(resp, "text", "") or "").strip()
+        if not t or t[0] != "{" or len(t) > 4000:
+            return ""
+        j = json.loads(t)
+        if not isinstance(j, dict):
+            return ""
+        if j.get("ok") is False:
+            return str(j.get("err") or "ok:false")[:160]
+        if str(j.get("status") or "").lower() == "error":
+            return str(j.get("message") or "status:error")[:160]
+    except Exception:
+        return ""
+    return ""
+
+
+def _r161_classify(resp=None, exc=None):
+    ok, retry, info = _r161_classify_r216(resp=resp, exc=exc)
+    if _R217_OFF or exc is not None or not ok:
+        return ok, retry, info
+    err = _r217_body_err(resp)
+    if not err:
+        return ok, retry, info
+    try:
+        _R161_STATS["body_err"] = _R161_STATS.get("body_err", 0) + 1
+        _R161_STATS["last_body_err"] = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime()) + "Z " + err[:90]
+    except Exception:
+        pass
+    temp = bool(_R217_TEMP.search(err))
+    print("[PERSIST BODY] Apps Script ตอบ 200 แต่ปฏิเสธ: " + err[:140]
+          + (" -> เข้าคิวลองใหม่" if temp else " -> ไม่ยิงซ้ำ"))
+    return False, temp, "BODY " + err[:100]
+
+
+print("[R217] อ่าน body ของ Apps Script — ปฏิเสธเงียบๆ จะขึ้น [PERSIST BODY] + ลองใหม่เอง"
+      + (" · ปิดอยู่ (R217_OFF=1)" if _R217_OFF else ""))
+
+
+def _r217_selftest(which):
+    class R:
+        def __init__(s, c, u, t=""):
+            s.status_code, s.url, s.text = c, u, t
+    U = "https://script.googleusercontent.com/macros/echo"
+    snap = dict(_R161_STATS)
+    try:
+        if which == "quota":
+            r = _r161_classify(resp=R(200, U, '{"ok":false,"err":"Exception: คุณใช้พื้นที่เก็บข้อมูลพร็อพเพอร์ตี้เกินโควต้าแล้ว โปรดนำพร็อพเพอร์ตี้บางรายการออกแล้วลองอีกครั้ง"}'))
+            return r[0] is False and r[1] is True and r[2].startswith("BODY ")
+        if which == "hard":
+            r = _r161_classify(resp=R(200, U, '{"ok":false,"err":"unknown action"}'))
+            r2 = _r161_classify(resp=R(200, U, '{"status":"error","message":"Cannot read properties of null"}'))
+            return r[:2] == (False, False) and r2[:2] == (False, False)
+        if which == "ok_keep":
+            a = _r161_classify(resp=R(200, U, '{"ok":true}'))
+            b = _r161_classify(resp=R(200, U, '{"status":"ok","leadId":"FB-X-1","eventId":""}'))
+            c = _r161_classify(resp=R(200, U, ""))
+            d = _r161_classify(resp=R(200, U, "<html>ok</html>"))
+            e = _r161_classify(resp=R(503, "https://script.google.com/x", '{"ok":false,"err":"x"}'))
+            return (a[0] and b[0] and c[0] and d[0]) is True and e[:2] == (False, True)
+        if which == "queue":
+            P = "__R217__"
+            calls = []
+
+            def poster(p):
+                calls.append(1)
+                return _r161_classify(resp=R(200, U, '{"ok":false,"err":"quota exceeded"}'))
+            k = ("turn", P)
+            for dct in (_R161_PEND, _R161_LATEST, _R161_SEQ, _R161_OKSEQ):
+                dct.pop(k, None)
+            pay = {"action": "turn", "psid": P, "state": {"awaiting": "x"}, "log": [{"role": "user", "text": "t"}]}
+            _R161_SEQ[k] = 1
+            _R161_LATEST[k] = pay
+            _r161_process({"p": pay, "k": k, "seq": 1, "rows": None}, poster=poster)
+            pend = k in _R161_PEND
+            for dct in (_R161_PEND, _R161_LATEST, _R161_SEQ, _R161_OKSEQ):
+                dct.pop(k, None)
+            return pend and len(calls) == 1
+        return False
+    except Exception as _e:
+        print("[R217 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _R161_STATS.update(snap)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RR1", "Apps Script ตอบ 200 แต่ ok:false (โควตาเต็ม) = ไม่สำเร็จ + ลองใหม่ (r217)", "_r217_selftest", ("quota",), ("truthy", ""),
+         "ของจริง 19–28 ธ.ค.: Chat_Log เงียบ 9 วัน บอทนับว่าสำเร็จทุกครั้ง (LL-061)"),
+        ("RR2", "ok:false / status:error แบบถาวร = ไม่สำเร็จ แต่ไม่ยิงซ้ำ (r217)", "_r217_selftest", ("hard",), ("truthy", ""),
+         "กันแถวซ้ำ: error ที่ลองใหม่ก็ไม่หาย ไม่ต้องเข้าคิว"),
+        ("RR3", "คำตอบปกติ ok:true / status:ok / body ว่าง / HTML ยังนับสำเร็จเหมือนเดิม · 503 ยังลองใหม่ (r217)", "_r217_selftest", ("ok_keep",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+        ("RR4", "body ปฏิเสธแบบชั่วคราว -> แถว log เข้าคิวลองใหม่ของ r161 จริง (r217)", "_r217_selftest", ("queue",), ("truthy", ""),
+         "แชทช่วงที่ชีตปฏิเสธต้องไม่หาย พอชีตกลับมาเขียนตามให้"),
+    ])
+    print("[R217] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R217 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
