@@ -22154,6 +22154,192 @@ except Exception as _e:
     print("[R217 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r218 — 29 ธ.ค. 2569 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์)
+# อาการจาก log จริง 28 ธ.ค. 15:37 UTC เคส 42013457… (เพจ …793 · รายได้ 20,000 + ผู้กู้ร่วม 25,000):
+#   'มีแค่บัตรค่ะ 150,000' -> [R200 DEBT LATE] เก็บเป็นยอดผ่อน 150,000/เดือน ไว้ก่อน
+#   -> r134 ถามยืนยัน "ยอดผ่อนต่อเดือน หรือรายได้" -> ลูกค้าตอบ 'มีบัตรสี่ถึงห้าตัวแต่จ่ายขั้นต่ำ…เงินเดือนไม่พอ'
+#   -> r134 เห็นคำว่า 'เงินเดือน' นับว่า "ยืนยัน = รายได้" · ยอด 150,000 ที่เก็บไว้ก่อนยังค้างเป็นยอดผ่อน
+#   -> บอทแจ้ง "ที่ผ่อนอยู่ 165,000 ต่อเดือน" -> ลูกค้าแก้ 'อันนี้คือหนี้ทั้งหมดนะคะ' ไม่มีใครฟัง -> เกรด C
+# วิธีแก้ (ชั้นนอกสุดของ _decide):
+#   (ก) กำลังรอคำยืนยันของ r134 แล้วลูกค้าบอกว่าเป็นยอดหนี้ก้อน (จ่ายขั้นต่ำ/หนี้ทั้งหมด/ยอดหนี้/คงเหลือ/ไม่ใช่ต่อเดือน)
+#       -> ยอดนั้น = ยอดหนี้รวม (debt_total_baht · ไม่ตัดเกรด) · ถอนยอดผ่อนที่เก็บไว้ก่อน · กลับไปรอคำตอบยอดผ่อนต่อเดือนทางเดิม
+#   (ข) บอทเก็บยอดผ่อนไปแล้ว ลูกค้าพิมพ์แก้ 'อันนี้คือหนี้ทั้งหมด' / 'ไม่ใช่ต่อเดือน' (ไม่มีตัวเลข)
+#       และข้อความที่เก็บยอดมาไม่มีคำว่า ต่อเดือน/เดือนละ -> ย้ายยอดไปเป็นยอดหนี้รวม + ธงให้เซลถามยอดผ่อนจริง
+# ปิด: R218_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ commit fc1e2a0 (r217)
+# ============================================================================
+_R218_OFF = os.environ.get("R218_OFF", "") == "1"
+_R218_STATS = {"confirm": 0, "fix": 0}
+_R218_NEG = re.compile(r"ไม่ใช่[^\d]{0,14}(?:ต่อ\s*เดือน|เดือนละ|ยอดผ่อน|รายเดือน)")
+_R218_BAL = re.compile(r"ขั้นต่ำ|หนี้ทั้งหมด|ยอดหนี้|หนี้รวม|คงเหลือ|ยอดเต็ม|ทั้งก้อน|วงเงินบัตร")
+_R218_MONTHLY = re.compile(r"ต่อ\s*เดือน|เดือนละ|/\s*เดือน|รายเดือน|ยอดผ่อน|ค่างวด")
+_R218_SAYTOTAL = re.compile(r"(?:อันนี้|อันนั้น|นี่|นั่น|ยอดนี้|ยอดนั้น|ที่บอก|ที่แจ้ง|ตัวเลขนี้|เลขนี้)[^\d]{0,10}"
+                            r"(?:ยอด)?หนี้\s*(?:ทั้งหมด|รวม)")
+
+
+def _r218_is_balance(msg):
+    """คำตอบบอกว่าตัวเลขเป็นยอดหนี้ก้อน ไม่ใช่ยอดผ่อนต่อเดือน"""
+    t = str(msg or "")
+    if _R218_NEG.search(t) or "ขั้นต่ำ" in t:
+        return True
+    return bool(_R218_BAL.search(t)) and not _R218_MONTHLY.search(t)
+
+
+def _r218_move(self, state, amount, why):
+    d = state.setdefault("data", {})
+    if d.get("debt_baht") == int(amount):
+        d.pop("debt_baht", None)
+        d.pop("debt", None)
+        for _k in ("high_burden", "burden_told"):
+            d.pop(_k, None)
+    if not d.get("debt_total_baht"):
+        d["debt_total_baht"] = int(amount)
+    try:
+        self._add_signal(state, f"ยอด {int(amount):,} = ยอดหนี้รวม ({why}) ไม่นับเป็นยอดผ่อนต่อเดือน "
+                                f"— เซลถามยอดผ่อนจริงตอนโทร (r218)")
+    except Exception:
+        pass
+
+
+_R218_BASE_DECIDE = CalmBotEngine._decide
+
+
+def _decide_r218(self, msg, user_id, state, bucket, is_new):
+    moved = None
+    try:
+        if not _R218_OFF and isinstance(state, dict) and not state.get("done"):
+            s = str(msg or "")
+            d = state.setdefault("data", {})
+            pend = state.get("r134_pending")
+            if pend and _r218_is_balance(s):
+                state.pop("r134_pending", None)
+                moved = int(pend)
+                _r218_move(self, state, int(pend), "ลูกค้าบอกตอนถามยืนยัน")
+                state["awaiting"] = "debt"
+                _R218_STATS["confirm"] += 1
+                print(f"[R218 TOTAL] {str(user_id)[:8]}… ยอด {int(pend):,} ลูกค้าบอกเป็นยอดหนี้ก้อน -> เก็บเป็นยอดหนี้รวม "
+                      f"ไม่นับเป็นยอดผ่อน | '{s[:50]}'")
+            elif (not pend and d.get("debt_baht") and int(d.get("debt_baht") or 0) >= 100000
+                    and int(d.get("debt_baht") or 0) > int(_r163_inc_of(d) or 0)
+                    and not d.get("debt_total_baht") and not re.search(r"\d", s)
+                    and (_R218_SAYTOTAL.search(s) or _R218_NEG.search(s))
+                    and not _R218_MONTHLY.search(str(d.get("debt") or ""))):
+                amt = moved = int(d.get("debt_baht"))
+                _r218_move(self, state, amt, "ลูกค้าแก้หลังบอทแจ้งภาระ")
+                _R218_STATS["fix"] += 1
+                print(f"[R218 FIX] {str(user_id)[:8]}… ลูกค้าแก้ว่า {amt:,} เป็นหนี้ทั้งหมด -> ย้ายไปยอดหนี้รวม "
+                      f"ถอนยอดผ่อน | '{s[:50]}'")
+    except Exception as _e:
+        print("[R218 ERROR] " + str(_e)[:100])
+    out = _R218_BASE_DECIDE(self, msg, user_id, state, bucket, is_new)
+    try:
+        if not _R218_OFF and isinstance(state, dict):
+            d = state.setdefault("data", {})
+            if moved and not d.get("debt_total_baht"):
+                d["debt_total_baht"] = moved          # ทาง r89 ล้างทิ้งเมื่อข้อความไม่มีตัวเลข — ใส่คืน
+            p2 = state.get("r134_pending")
+            if p2 and d.get("debt_baht") == int(p2):
+                # r134 เพิ่งถามยืนยัน: ยอดที่ R200 เก็บไว้ก่อนยังไม่นับเป็นยอดผ่อน จนกว่าลูกค้าจะยืนยัน (ทางเดิมของ r134)
+                d.pop("debt_baht", None)
+                d.pop("debt", None)
+                print(f"[R218 HOLD] {str(user_id)[:8]}… ยอด {int(p2):,} รอลูกค้ายืนยันก่อน ยังไม่นับเป็นยอดผ่อน")
+    except Exception as _e:
+        print("[R218 POST ERROR] " + str(_e)[:100])
+    return out
+
+
+try:
+    CalmBotEngine._decide = _decide_r218
+    print("[R218] ยอดบัตรก้อน ('จ่ายขั้นต่ำ' / 'อันนี้คือหนี้ทั้งหมด') = ยอดหนี้รวม ไม่นับเป็นยอดผ่อนต่อเดือน"
+          + (" · ปิดอยู่ (R218_OFF=1)" if _R218_OFF else ""))
+except Exception as _e:
+    print("[R218 INSTALL ERROR] " + str(_e))
+
+
+def _r218_selftest(which):
+    if which == "fn":
+        try:
+            return (_r218_is_balance("ส่วนมากจะมีบัตรอยู่ประมาณสี่ถึงห้าตัวแต่จ่ายขั้นต่ำค่ะ")
+                    and _r218_is_balance("ไม่ใช่ต่อเดือนค่ะ เป็นยอดหนี้")
+                    and not _r218_is_balance("ยอดผ่อนต่อเดือนค่ะ")
+                    and not _r218_is_balance("รายได้ค่ะ")
+                    and not _r218_is_balance("ผ่อนเดือนละค่ะ ยอดหนี้ไม่รู้"))
+        except Exception as _e:
+            print("[R218 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+            return False
+    eng = CalmBotEngine()
+    eng._send_to_sheets = lambda *a, **k: None
+    eng._get_fb_name = lambda *a, **k: ""
+    P = "103558845414793"
+    U = "__R218_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk = P + ":" + U
+    _key = _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {}, "signals": [], "asked": {}, "awaiting": "objective", "page_id": P,
+                        "chat_name": "t", "last_seen": int(time.time()), "psid": U}
+
+    def say(t):
+        out = eng.process(t, U, page_id=P)
+        return str(out[0] if isinstance(out, tuple) else out)
+
+    def dd():
+        return (_lead_states.get(sk) or {}).get("data") or {}
+    try:
+        if which in ("real", "keep"):
+            for t in ("ปล่อยค่ะ", "ทำประจำค่ะ  20,000", "มีค่ะ", "ทำประจำค่ะ   25,000", "ประมาณ15,000ค่ะ"):
+                say(t)
+            say("มีแค่บัตรค่ะ 150,000")
+            if not (_lead_states.get(sk) or {}).get("r134_pending"):
+                return False
+            if which == "keep":
+                say("ยอดผ่อนต่อเดือนค่ะ")                # ของเดิม: ยืนยันว่าเป็นยอดผ่อนจริง ยังเก็บ
+                return dd().get("debt_baht") == 150000 and not dd().get("debt_total_baht")
+            r = say("อ๋อขอโทษค่ะ ส่วนมากจะมีบัตรอยู่ประมาณสี่ถึงห้าตัวแต่จ่ายขั้นต่ำค่ะเพราะว่าเงินเดือนไม่พอ")
+            ok = (not dd().get("debt_baht") and dd().get("debt_total_baht") == 150000
+                  and "165,000" not in r and "150,000" not in r and _r163_inc_of(dd()) == 20000)
+            say("อันนี้คือหนี้ทั้งหมดนะคะ")
+            return ok and not dd().get("debt_baht") and dd().get("debt_total_baht") == 150000
+        if which in ("fix", "guard"):
+            say("ปล่อยค่ะ")
+            say("ทำประจำค่ะ 40,000")
+            say("มีแค่บัตรค่ะ 150,000" if which == "fix" else "ผ่อนรถ บ้าน เดือนละ 120,000")
+            say("ใช่")
+            amt = 150000 if which == "fix" else 120000
+            if dd().get("debt_baht") != amt:
+                return False
+            say("อันนี้คือหนี้ทั้งหมดนะคะ")
+            if which == "fix":
+                return not dd().get("debt_baht") and dd().get("debt_total_baht") == 150000
+            return dd().get("debt_baht") == 120000 and not dd().get("debt_total_baht")
+        return False
+    except Exception as _e:
+        print("[R218 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None)
+        _conversations.pop(U, None)
+        _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RS1", "'มีแค่บัตรค่ะ 150,000' แล้วบอก 'จ่ายขั้นต่ำ…' = ยอดหนี้รวม ไม่ใช่ผ่อน 150,000/เดือน (r218)", "_r218_selftest", ("real",), ("truthy", ""),
+         "log จริง 28 ธ.ค. เคส 42013457…: เดิมบอทแจ้ง 'ที่ผ่อนอยู่ 165,000 ต่อเดือน' เกรด C ทั้งที่ลูกค้าบอกว่าเป็นหนี้ทั้งหมด"),
+        ("RS2", "บอทเก็บ 150,000 เป็นยอดผ่อนไปแล้ว ลูกค้าแก้ 'อันนี้คือหนี้ทั้งหมดนะคะ' -> ย้ายเป็นยอดหนี้รวม (r218)", "_r218_selftest", ("fix",), ("truthy", ""),
+         "ข้อความจริงของเคส 42013457… (22:39 น.) เดิมไม่มีผล"),
+        ("RS3", "ลูกค้ายืนยัน 'ยอดผ่อนต่อเดือนค่ะ' ยังเก็บเป็นยอดผ่อนเหมือนเดิม (r218)", "_r218_selftest", ("keep",), ("truthy", ""),
+         "ของเดิมของ r134 ต้องไม่เสีย"),
+        ("RS4", "ยอดที่ลูกค้าพิมพ์ 'เดือนละ' ชัด แล้วพิมพ์ 'อันนี้คือหนี้ทั้งหมด' ไม่ย้าย (r218)", "_r218_selftest", ("guard",), ("truthy", ""),
+         "'หนี้ทั้งหมด' อาจแปลว่า 'มีแค่นี้' — ย้ายเฉพาะยอดที่ไม่มีคำบอกต่อเดือน"),
+        ("RS5", "ตัวแยก 'ยอดหนี้ก้อน': ยืนยันยอดผ่อน/รายได้ ไม่นับ (r218)", "_r218_selftest", ("fn",), ("truthy", ""),
+         "'ยอดผ่อนต่อเดือนค่ะ' / 'รายได้ค่ะ' ต้องไปทางเดิมของ r134"),
+    ])
+    print("[R218] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R218 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
