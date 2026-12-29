@@ -22340,6 +22340,210 @@ except Exception as _e:
     print("[R218 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r219 — 30 ธ.ค. 2569 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์)
+# อาการจาก log จริง 29 ธ.ค. (17:31 UTC เพจ …634 เคส 30795613…):
+#   บอทถามยอดผ่อน ลูกค้าตอบ 'จริงๆ 8 หมื่น แต่กันค่าผ่อนรถและผ่อนของใช้…' -> เก็บเป็น "ผ่อน 80,000/เดือน"
+#   (รายได้เดิม 60,000) -> ลูกค้าแก้ 'หมายถึงรายได้8หมื่น' -> log '[R216 INC FIX] รายได้ 60,000 -> 60,000'
+#   = ตัวแก้ตัวเลขอ่านแต่เลขอารบิก ('8หมื่น' ไม่มีผล) และเลข 80,000 ยังค้างเป็นยอดผ่อน
+#   -> บอทแจ้ง 'ภาระกินวงเงินจนแทบไม่เหลือ' ลูกค้าถาม 'กินวงเงินไม่เหลือได้งัยครับ รายได้8หมื่น'
+#   (06:32 UTC เพจ …793 เคส 30352562…) ลูกค้าพิมพ์ 'บี/<เบอร์>' -> ไม่ได้ชื่อ (มี '/' คั่น)
+#   แล้วคำตอบ 'อาศัยครับ' ถูกเก็บเป็นชื่อลูกค้า "อาศัย"
+# วิธีแก้:
+#   (ก) ตัวแก้ตัวเลข (r163/r216): จำนวนเงินเป็นตัวหนังสือ ('8หมื่น') -> เติมเลขอารบิกให้ทางเดิมอ่านได้
+#   (ข) ลูกค้าแก้ว่า "เลขนั้นคือรายได้" และเลขเท่ากับยอดผ่อนที่เก็บไว้พอดี -> ยอดผ่อนนั้นอ่านผิดช่อง
+#       ล้างยอดผ่อน (ยังไม่รู้) ให้ทางเดิมถามยอดผ่อนใหม่ด้วยคำถามเดิมของระบบ + ติดธงให้เซล
+#   (ค) 'ชื่อ/เบอร์' (คั่นด้วย / หรือ |) เก็บชื่อได้ · คำตอบวัตถุประสงค์ ('อาศัย' 'อยู่เอง' 'ลงทุน') ไม่ใช่ชื่อ
+# ย้อนกลับ: ตั้ง R219_OFF=1 หรืออัปโหลด main.py ของ commit 1af7764 (r218)
+# ============================================================================
+_R219_OFF = os.environ.get("R219_OFF", "") == "1"
+_R219_STATS = {"word": 0, "swap": 0, "name": 0}
+_R219_DEBTW = re.compile(r"ผ่อน|หนี้|ภาระ|ค่างวด|บัตร")
+_R219_INCW = re.compile(r"เงินเดือน|งด|รายได้|รายรับ|ฐาน|ตำแหน่ง")
+_R219_NOTNAME_EQ = ("อาศัย", "อยู่อาศัย", "อยู่เอง", "ลงทุน", "ปล่อยเช่า", "เช่า", "ซื้อ", "ตลอด")
+
+
+def _r219_word_amount(msg):
+    """ข้อความแก้ตัวเลขที่ไม่มีเลขอารบิก แต่มีจำนวนเงินตัวหนังสือ -> คืนตัวเลข · ไม่เข้าเงื่อนไข = None"""
+    t = str(msg or "")
+    if _bl9._all_amounts(t) or not _R216_UNITW.search(t) or re.search(r"ล้าน|งบ|ราคา|ห้อง", t):
+        return None                                  # งบ/ราคาห้อง ไม่ใช่การแก้รายได้-ยอดผ่อน
+    hi, hd = bool(_R219_INCW.search(t)), bool(_R219_DEBTW.search(t))
+    if hi and hd:
+        return None                                  # มีทั้งสองคำ = ไม่เดา ปล่อยทางเดิม
+    v = _bl9._parse_debt_monthly(t) if hd else _bl9._parse_income(t)
+    if v and 300 <= int(v) <= 5_000_000:
+        return int(v)
+    return None
+
+
+def _r219_apply_fix(eng, st, msg):
+    if _R219_OFF or not isinstance(st, dict):
+        return _R219_BASE_FIX(eng, st, msg)
+    try:
+        d = st.setdefault("data", {})
+        wv = _r219_word_amount(msg)
+        if wv:
+            msg = str(msg).rstrip() + " " + str(wv)
+            _R219_STATS["word"] += 1
+            print(f"[R219 WORD AMT] แก้ตัวเลขเป็นตัวหนังสือ -> อ่านเป็น {wv:,} | '{str(msg)[:50]}'")
+        inc_new = _r216_own_income(msg)
+        old_debt = d.get("debt_baht")
+        old_inc = _r163_inc_of(d)
+    except Exception as _e:
+        print("[R219 FIX ERROR] " + str(_e)[:100])
+        return _R219_BASE_FIX(eng, st, msg)
+    ok = _R219_BASE_FIX(eng, st, msg)
+    try:
+        if (ok and inc_new and old_debt and int(old_debt) == int(inc_new) and old_inc != int(inc_new)
+                and _r163_inc_of(d) == int(inc_new) and d.get("debt_baht") == old_debt):
+            d["debt"] = None
+            d["debt_baht"] = None
+            d.pop("high_burden", None)
+            st.pop("_r89_wait_debt_total", None)
+            st.pop("_r89_resume", None)
+            try:
+                (st.get("asked") or {}).pop("debt", None)
+            except Exception:
+                pass
+            eng._add_signal(st, f"✏️ ลูกค้าบอกว่า {int(inc_new):,} คือรายได้ ไม่ใช่ยอดผ่อน — ล้างยอดผ่อนที่เก็บผิดช่อง "
+                                f"ยังไม่รู้ยอดผ่อนจริง เซลถามตอนโทร (r219)")
+            _R219_STATS["swap"] += 1
+            print(f"[R219 SWAP] {int(inc_new):,} คือรายได้ (เดิม {old_inc:,}) ไม่ใช่ยอดผ่อน -> ล้างยอดผ่อน ถามใหม่")
+    except Exception as _e:
+        print("[R219 SWAP ERROR] " + str(_e)[:100])
+    return ok
+
+
+def _r219_from_phone_msg(t):
+    nm = _R219_BASE_PHONENAME(t)
+    try:
+        if not nm and not _R219_OFF and re.search(r"[/|]", str(t)) and "http" not in str(t).lower():
+            nm = _R219_BASE_PHONENAME(re.sub(r"\s*[/|]+\s*", " ", str(t)))
+            if nm:
+                _R219_STATS["name"] += 1
+    except Exception as _e:
+        print("[R219 NAME ERROR] " + str(_e)[:80])
+    return nm
+
+
+def _r219_r166_name_of(msg):
+    n = _R219_BASE_R166NAME(msg)
+    try:
+        if n and not _R219_OFF and str(n).strip() in _R219_NOTNAME_EQ:
+            _R219_STATS["name"] += 1
+            print(f"[R219 NAME SKIP] คำตอบ '{str(n)[:30]}' เป็นคำตอบวัตถุประสงค์ ไม่ใช่ชื่อ — รอชื่อต่อ")
+            return ""
+    except Exception as _e:
+        print("[R219 NAME ERROR] " + str(_e)[:80])
+    return n
+
+
+_R219_BASE_PROCESS = CalmBotEngine.process
+
+
+def _process_r219(self, user_message, user_id, *a, **k):
+    try:
+        if not _R219_OFF and isinstance(user_message, str) and _R216_UNITW.search(user_message):
+            _pid = k.get("page_id") or (a[2] if len(a) > 2 else "")
+            _sk = (str(_pid) + ":" + str(user_id)) if _pid else str(user_id)
+            _st = _lead_states.get(_sk)
+            if _st and _st.get("r163_pending") and not _st.get("bot_off") and not _st.get("handover"):
+                _v = _r219_word_amount(user_message)       # ตอบคำถามทวนด้วยตัวหนังสือ -> เติมเลขให้ r163 อ่านได้
+                if _v:
+                    user_message = user_message.rstrip() + " " + str(_v)
+                    _R219_STATS["word"] += 1
+                    print(f"[R219 WORD AMT] {str(user_id)[:8]}… ตอบคำถามทวนเป็นตัวหนังสือ -> อ่านเป็น {_v:,}")
+    except Exception as _e:
+        print("[R219 PROCESS ERROR] " + str(_e)[:100])
+    return _R219_BASE_PROCESS(self, user_message, user_id, *a, **k)
+
+
+try:
+    CalmBotEngine.process = _process_r219
+    _R219_BASE_FIX = _r163_apply_fix
+    _r163_apply_fix = _r219_apply_fix
+    _R219_BASE_PHONENAME = _r213_from_phone_msg
+    _r213_from_phone_msg = _r219_from_phone_msg
+    _R219_BASE_R166NAME = _r166_name_of
+    _r166_name_of = _r219_r166_name_of
+    print("[R219] แก้ตัวเลขเป็นตัวหนังสือ ('รายได้8หมื่น') อ่านได้ · เลขที่ลูกค้าบอกว่าเป็นรายได้ไม่ค้างเป็นยอดผ่อน · 'ชื่อ/เบอร์' เก็บชื่อได้"
+          + (" · ปิดอยู่ (R219_OFF=1)" if _R219_OFF else ""))
+except Exception as _e:
+    print("[R219 INSTALL ERROR] " + str(_e))
+
+
+def _r219_selftest(which):
+    if which == "name":
+        try:
+            return (_r213_from_phone_msg("บี/0800000217") == "บี" and _r166_name_of("อาศัยครับ") == ""
+                    and _r219_word_amount("80000") is None and _r219_word_amount("รายได้ 8 หมื่น ผ่อน 2 หมื่น") is None
+                    and _r166_name_of("กิ๊กครับ") == "กิ๊ก" and not _r213_from_phone_msg("0800000217 / 0800000218"))
+        except Exception as _e:
+            print("[R219 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+            return False
+    eng = CalmBotEngine()
+    eng._send_to_sheets = lambda *a, **k: None
+    eng._get_fb_name = lambda *a, **k: ""
+    P = "102444118935634"
+    U = "__R219_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk = P + ":" + U
+    _key = _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                        "awaiting": "income", "page_id": P, "chat_name": "t",
+                        "last_seen": int(time.time()), "psid": U}
+
+    def say(t):
+        out = eng.process(t, U, page_id=P)
+        return str(out[0] if isinstance(out, tuple) else out)
+
+    def dd():
+        return (_lead_states.get(sk) or {}).get("data") or {}
+    try:
+        say("ทำงานประจำ เงินเดือน 60000")
+        if which in ("real", "pending"):
+            say("จริงๆ 8 หมื่น แต่กันค่าผ่อนรถและผ่อนของใช้")
+            if dd().get("debt_baht") != 80000 or not (_lead_states.get(sk) or {}).get("r163_pending"):
+                return False
+            if which == "real":
+                say("ตรงครับ")
+                r = say("หมายถึงรายได้8หมื่น")
+            else:
+                r = say("ไม่ใช่ครับ รายได้ 8 หมื่น")
+            return (_r163_inc_of(dd()) == 80000 and not dd().get("debt_baht") and not dd().get("high_burden")
+                    and "กินวงเงิน" not in r and "80,000" not in r)
+        if which == "keep":
+            say("ผ่อนบ้าน 80000")
+            say("รายได้ 6 หมื่นถูกแล้วครับ")           # เลขรายได้ไม่ได้เท่ายอดผ่อน -> ยอดผ่อนต้องอยู่
+            return _r163_inc_of(dd()) == 60000 and dd().get("debt_baht") == 80000 and bool(dd().get("high_burden"))
+        return False
+    except Exception as _e:
+        print("[R219 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None)
+        _conversations.pop(U, None)
+        _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RT1", "ลูกค้าแก้ 'หมายถึงรายได้8หมื่น' -> รายได้ 80,000 และเลข 80,000 ไม่ค้างเป็นยอดผ่อน (r219)", "_r219_selftest", ("real",), ("truthy", ""),
+         "log จริง 29 ธ.ค. เคส 30795613…: เดิม '[R216 INC FIX] รายได้ 60,000 -> 60,000' แล้วบอทแจ้งว่าภาระกินวงเงินหมด"),
+        ("RT2", "ตอบคำถามทวนด้วยตัวหนังสือ 'ไม่ใช่ครับ รายได้ 8 หมื่น' อ่านได้ (r219)", "_r219_selftest", ("pending",), ("truthy", ""),
+         "เดิมตัวแก้ตัวเลขของ r163 อ่านแต่เลขอารบิก ข้อความนี้ไม่มีผล"),
+        ("RT3", "'บี/<เบอร์>' เก็บชื่อ 'บี' · 'อาศัยครับ' ไม่ใช่ชื่อ · ชื่อเล่นจริงยังเก็บได้ (r219)", "_r219_selftest", ("name",), ("truthy", ""),
+         "log จริง 29 ธ.ค. เคส 30352562…: ชื่อในชีตเป็น 'อาศัย' (เบอร์ในข้อสอบเป็นเบอร์สมมติ)"),
+        ("RT4", "แก้รายได้ที่ไม่เท่ายอดผ่อน ยอดผ่อนเดิมต้องอยู่ (r219)", "_r219_selftest", ("keep",), ("truthy", ""),
+         "ล้างยอดผ่อนเฉพาะตอนเลขที่ลูกค้าบอกว่าเป็นรายได้ = ยอดผ่อนที่เก็บไว้พอดี"),
+    ])
+    print("[R219] ข้อสอบ 4 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R219 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
