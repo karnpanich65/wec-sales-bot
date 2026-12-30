@@ -22544,6 +22544,223 @@ except Exception as _e:
     print("[R219 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r220 — 31 ธ.ค. 2569 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์/เกรด)
+# อาการจาก log จริง 30 ธ.ค. (เพจ …793 / …194):
+#   (ก) เคส 41200428… บอทรอชื่อ ลูกค้าพิมพ์ 'ชื่อเงาะ  700,000' -> '[R166] ยังไม่ใช่คำตอบname' + '[NAME CHAT] = (ยังไม่ได้ชื่อ)'
+#       เคส 30107980… บอทถามชื่อ ลูกค้าตอบ 'ดอมครับ  ช่วงบ่ายได้หมดครับ' -> เก็บเป็นเวลาอย่างเดียว = ชื่อหายทั้งสองเคส
+#   (ข) เคส 28333003… บอททวนตัวเลข ลูกค้าแก้ 'จริงผมรับสุทธิแค่ 21,000-22,000' -> '[R163] … รายได้ 22000 ผ่อน 21000'
+#   (ค) เคส 27623477… 'มีหนี้ฟ้องร้องประมาณ 500000' -> [ANGRY] ระดับ 2 แชทถูกล็อกเป็นเคสร้องเรียน (r214 ครอบแค่ 'เคย/โดน/ถูก…ฟ้อง')
+# วิธีแก้: (ก) ตอน r166 รอชื่อ/เวลา: 'ชื่อX <อย่างอื่น>' หรือ '<ชื่อ>ครับ <คำตอบเวลา>' -> เก็บชื่อ ส่วนที่เหลือให้ทางเดิมอ่าน
+#   (ข) ตัวแก้ตัวเลข: ช่วง 'A-B' ที่ใกล้กัน (ไม่มีคำรายได้/ผ่อน) = เลขเดียว (ค่ากลาง) · มีคำ 'รับสุทธิ/รับจริง' = รายได้
+#   (ค) 'มีหนี้/คดี…ฟ้อง' = เล่าประวัติตัวเอง (ทางเดียวกับ r214) · รูปขู่ฟ้องของ r214 ยังจับเหมือนเดิม
+# ย้อนกลับ: ตั้ง R220_OFF=1 หรืออัปโหลด main.py ของ commit 5f76e72 (r219)
+# ============================================================================
+_R220_OFF = os.environ.get("R220_OFF", "") == "1"
+_R220_SUE = re.compile(r"(?:มี|เป็น|ติด|ค้าง)\s*(?:หนี้|คดี)[^\n]{0,16}?ฟ้อง|หนี้\s*ฟ้อง")
+_R220_RANGE = re.compile(r"\d[\d,]*\s*(?:-|–|—|~|ถึง)\s*\d[\d,]*")
+_R220_NETW = re.compile(r"รับสุทธิ|สุทธิ|รับจริง|ได้รับจริง|เงินเข้า")
+_R220_TIMEW = re.compile(r"เช้า|สาย|บ่าย|เย็น|ค่ำ|ดึก|เที่ยง|โมง|ทุ่ม|ตลอด|เลิกงาน|วันหยุด|เสาร์|อาทิตย์|พรุ่งนี้|วันนี้|\d\s*น\.")
+_R220_NAME_TAIL = re.compile(r"^([ก-๙A-Za-z]{2,12})\s*(ครับ|คับ|ค่ะ|คะ|ค่า)\s+(\S.*)$")
+_R220_NOTNAME = ("ได้ โอเค ตกลง ใช่ ขอบคุณ สวัสดี ยินดี ผม หนู เรา ฉัน พี่ น้อง ดี โทร ว่าง สะดวก ไม่ รับทราบ ทราบ เข้าใจ อะไร ไหน ใคร "
+                 "โครงการ คอนโด ผู้กู้ แฟน จริง ถูก ตรง แล้ว เดี๋ยว ตอน ช่วง ทุก วัน แปป แป๊บ รอ ขอ").split()
+
+
+def _r220_name_ok(c):
+    c = str(c or "").strip()
+    return bool(c and _bl9._looks_like_name(c) and _r213_ok(c) and c not in _R219_NOTNAME_EQ
+                and not any(c.startswith(w) for w in _R220_NOTNAME)
+                and not any(k in c for k in _R166_TIMEISH))
+
+
+def _r220_name_extra(msg, want):
+    """ชื่อที่พิมพ์มาพร้อมอย่างอื่นตอน r166 รอชื่อ/เวลา ('' = ไม่ใช่ / ทางเดิมรับได้อยู่แล้ว)"""
+    t = re.sub(r"\s+", " ", str(msg or "")).strip()
+    if not t or len(t) > 60 or "?" in t or re.search(r"ไหม|มั้ย|อะไร|โครงการ|ใคร|ไม่มีชื่อ", t):
+        return ""
+    if len(re.sub(r"\D", "", t)) >= 9 or _r166_name_of(t):
+        return ""
+    g = _R213_SAYNAME.search(t)
+    if g:
+        c = _bl9._clean_name_token(g.group(1))
+        return c if _r220_name_ok(c) else ""
+    if want == "name":
+        g = _R220_NAME_TAIL.match(t)
+        if (g and _R220_TIMEW.search(g.group(3)) and _r166_time_of(g.group(3))
+                and not _r166_time_of(g.group(1) + g.group(2)) and not re.search(r"(?:นะ|น่ะ|จ้า|เลย|ก่อน)$", g.group(1))):
+            c = _r166_name_of(g.group(1) + g.group(2))
+            return c if (c and _r220_name_ok(c)) else ""
+    return ""
+
+
+def _r220_range_fix(msg):
+    """ข้อความแก้ตัวเลขที่มีแต่ช่วง 'A-B' -> ข้อความที่เหลือเลขเดียว (ค่ากลาง) · ไม่เข้าเงื่อนไข = None"""
+    t = str(msg or "")
+    nums = _bl9._all_amounts(t)
+    if len(nums) != 2 or not _R220_RANGE.search(t) or _R219_DEBTW.search(t) or _R219_INCW.search(t):
+        return None
+    lo, hi = nums[0], nums[1]
+    mid = int((lo + hi) // 2)
+    if lo < 300 or hi <= lo or hi > lo * 1.5 or _r162_split(t):
+        return None
+    new = _R220_RANGE.sub(str(mid), t, count=1)
+    if _bl9._all_amounts(new) != [mid]:
+        return None
+    return (("รายได้ " + new) if _R220_NETW.search(t) else new), mid
+
+
+def _r220_apply_fix(eng, st, msg):
+    try:
+        if not _R220_OFF:
+            r = _r220_range_fix(msg)
+            if r:
+                print(f"[R220 RANGE] ช่วงตัวเลขเดียวในคำแก้ -> อ่านเป็น {r[1]:,} | '{str(msg)[:50]}'")
+                msg = r[0]
+    except Exception as _e:
+        print("[R220 RANGE ERROR] " + str(_e)[:100])
+    return _R220_BASE_FIX(eng, st, msg)
+
+
+def _r220_detect_anger(text):
+    try:
+        if (not _R220_OFF and isinstance(text, str) and "ฟ้อง" in text
+                and _R220_SUE.search(text) and not _R214_THREAT.search(text)):
+            lvl = _R220_BASE_ANGER(text.replace("ฟ้องร้อง", " ").replace("ฟ้อง", " "))
+            print(f"[R220 SUE HIST] 'มีหนี้/คดี…ฟ้อง' = เล่าประวัติตัวเอง ไม่ใช่ขู่ฟ้อง -> ระดับ {lvl} | {str(text)[:50]!r}")
+            return lvl
+    except Exception as _e:
+        print("[R220 ANGER ERROR] " + str(_e)[:80])
+    return _R220_BASE_ANGER(text)
+
+
+_R220_BASE_PROCESS = CalmBotEngine.process
+
+
+def _process_r220(self, user_message, user_id, *a, **k):
+    _st, _nm = None, ""
+    try:
+        if not _R220_OFF and isinstance(user_message, str):
+            _pid = k.get("page_id") or (a[2] if len(a) > 2 else "")
+            _sk = (str(_pid) + ":" + str(user_id)) if _pid else str(user_id)
+            _st = _lead_states.get(_sk)
+            _want = (_st or {}).get("r166_await")
+            if (_st and _want in ("name", "time") and not _st.get("chat_name") and not _st.get("handover")
+                    and time.time() - float(_st.get("r166_at") or 0) <= _R166_TTL):
+                _nm = _r220_name_extra(user_message, _want)
+                if _nm:
+                    _st["chat_name"] = _st["fb_name"] = _nm
+                    if _want == "name" and not _r166_time_of(user_message):
+                        _st["r166_await"] = None          # ได้ชื่อแล้ว ข้อความถัดไปไม่ถูกเก็บทับเป็นชื่อ
+                    print(f"[R220 NAME] {str(user_id)[:8]}… ชื่อมากับข้อความอื่น -> เก็บชื่อ '{_nm[:20]}' ส่วนที่เหลือให้ทางเดิมอ่าน")
+    except Exception as _e:
+        print("[R220 PROCESS ERROR] " + str(_e)[:100])
+    out = _R220_BASE_PROCESS(self, user_message, user_id, *a, **k)
+    try:
+        if _nm and _st is not None:
+            if not _st.get("chat_name"):
+                _st["chat_name"] = _st["fb_name"] = _nm
+            self._send_name_update(user_id, _st)
+    except Exception as _e:
+        print("[R220 NAME SEND ERROR] " + str(_e)[:100])
+    return out
+
+
+try:
+    CalmBotEngine.process = _process_r220
+    _R220_BASE_FIX = _r163_apply_fix
+    _r163_apply_fix = _r220_apply_fix
+    _R220_BASE_ANGER = detect_anger
+    detect_anger = _r220_detect_anger
+    try:
+        import wec_calm as _wc220; _wc220.detect_anger = _r220_detect_anger
+    except Exception:
+        pass
+    print("[R220] 'ชื่อX + ยอดหนี้' / 'ชื่อครับ + เวลา' เก็บชื่อได้ · ช่วง '21,000-22,000' ในคำแก้ = เลขเดียว · 'มีหนี้ฟ้องร้อง' ไม่ล็อกแชท"
+          + (" · ปิดอยู่ (R220_OFF=1)" if _R220_OFF else ""))
+except Exception as _e:
+    print("[R220 INSTALL ERROR] " + str(_e))
+
+
+def _r220_selftest(which):
+    try:
+        if which == "sue":
+            return (detect_anger("มีหนี้ฟ้องร้องประมาณ 500000") == 0 and detect_anger("ติดคดีโดนฟ้องอยู่ค่ะ") == 0
+                    and detect_anger("มีหนี้ จะฟ้องบริษัทคุณ") == 2 and detect_anger("ฟ้องแน่ เตรียมตัวไว้") == 2
+                    and detect_anger("มีหนี้ฟ้องร้อง แต่พวกคุณโกงชัดๆ") == 2)
+        if which == "fn":
+            return (_r220_name_extra("ชื่อเงาะ  700,000", "name") == "เงาะ"
+                    and _r220_name_extra("ดอมครับ  ช่วงบ่ายได้หมดครับ", "name") == "ดอม"
+                    and _r220_name_extra("ได้ครับ ช่วงบ่ายได้หมดครับ", "name") == ""
+                    and _r220_name_extra("โอเคครับ พรุ่งนี้เช้า", "name") == ""
+                    and _r220_name_extra("แปปนะค่ะ ขอคำนวณก่อนจ้า", "name") == ""
+                    and _r220_name_extra("หลัง6โมงค่ะ ชื่อมดค่ะ", "time") == "มด"
+                    and _r220_name_extra("ชื่อโครงการอะไรครับ", "name") == ""
+                    and _r220_name_extra("ดอมครับ  ช่วงบ่ายได้หมดครับ", "time") == ""
+                    and _r220_range_fix("ผ่อน 8,000-9,000") is None and _r220_range_fix("60000 10000") is None
+                    and _r220_range_fix("รายได้ 5 หมื่น ผ่อน 10,000-50,000") is None
+                    and (_r220_range_fix("จริงผมรับสุทธิแค่ 21,000-22,000") or ("", 0))[1] == 21500)
+    except Exception as _e:
+        print("[R220 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    eng, sent = CalmBotEngine(), []
+    eng._send_to_sheets = lambda *a, **k: sent.append(a[3] if len(a) > 3 else k.get("fb_name"))
+    eng._get_fb_name = lambda *a, **k: ""
+    P, U = "103558845414793", "__R220_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk, _key = P + ":" + U, _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                        "awaiting": "income", "page_id": P, "last_seen": int(time.time()), "psid": U}
+
+    say = lambda t: eng.process(t, U, page_id=P)
+    st = lambda: _lead_states.get(sk) or {}
+    try:
+        if which == "range":
+            for t in ("มีงานประจำครับ 33000", "มีรถ กับบัตรและสินเชื่อครับ", "3) 5,000-15,000 ครับ"):
+                say(t)
+            if not st().get("r163_pending"):
+                return False
+            say("จริงผมรับสุทธิแค่ 21,000-22,000")
+            d = st().get("data") or {}
+            return _r163_inc_of(d) == 21500 and d.get("debt_baht") == 10000
+        pre, last, nm = {
+            "name_total": (("ธุรกิจส่วนตัว รายได้ 100000", "ผ่อนบัตรเครดิต รถ รวมเดือนละ 20000", "46", "0800000217"), "ชื่อเงาะ  700,000", "เงาะ"),
+            "name_time": (("44000 ครับ", "มีบัตรเครดิต เดือน 5000 ครับ", "27", "0800000217", "พรุ่งนี้ช่วงบ่ายครับ"), "ดอมครับ  ช่วงบ่ายได้หมดครับ", "ดอม"),
+        }[which]
+        for t in pre:
+            say(t)
+        if st().get("chat_name") or st().get("r166_await") != ("time" if which == "name_total" else "name"):
+            return False
+        say(last)
+        return (st().get("chat_name") == nm and bool(sent) and sent[-1] == nm
+                and (which == "name_total" or not st().get("r166_await")))
+    except Exception as _e:
+        print("[R220 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None)
+        _conversations.pop(U, None)
+        _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RU1", "'ชื่อเงาะ  700,000' ตอนรอชื่อ -> เก็บชื่อ 'เงาะ' (r220)", "_r220_selftest", ("name_total",), ("truthy", ""),
+         "log จริง 30 ธ.ค. เคส 41200428…: เดิม '[R166] ยังไม่ใช่คำตอบname' + '[NAME CHAT] = (ยังไม่ได้ชื่อ)'"),
+        ("RU2", "'ดอมครับ  ช่วงบ่ายได้หมดครับ' ตอนบอทถามชื่อ -> เก็บชื่อ 'ดอม' + เวลา (r220)", "_r220_selftest", ("name_time",), ("truthy", ""),
+         "log จริง 30 ธ.ค. เคส 30107980…: เดิมเก็บเป็นเวลาอย่างเดียว ชื่อหาย"),
+        ("RU3", "แก้ตัวเลข 'จริงผมรับสุทธิแค่ 21,000-22,000' -> รายได้ 21,500 ยอดผ่อนเดิมอยู่ (r220)", "_r220_selftest", ("range",), ("truthy", ""),
+         "log จริง 30 ธ.ค. เคส 28333003…: เดิม '[R163] ลูกค้าแก้ตัวเลข -> รายได้ 22000 ผ่อน 21000'"),
+        ("RU4", "'มีหนี้ฟ้องร้องประมาณ 500000' ไม่ใช่เคสร้องเรียน · ขู่ฟ้องยังจับ (r220)", "_r220_selftest", ("sue",), ("truthy", ""),
+         "log จริง 30 ธ.ค. เคส 27623477…: เดิม [ANGRY] ระดับ 2 แชทถูกล็อก"),
+        ("RU5", "ตัวแยกชื่อ/ช่วงตัวเลข: คำรับ ('ได้ครับ' 'โอเคครับ') ไม่ใช่ชื่อ · 'ผ่อน 8,000-9,000' ไปทางเดิม (r220)", "_r220_selftest", ("fn",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+    ])
+    print("[R220] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R220 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
