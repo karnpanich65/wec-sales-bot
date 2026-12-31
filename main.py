@@ -22761,6 +22761,215 @@ except Exception as _e:
     print("[R220 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r221 — 1 ม.ค. 2570 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์/เกรด)
+# อาการจาก log จริง 31 ธ.ค. (เพจ …634 / …793 / …091):
+#   (ก) เคส 30280167… '5 หมื่น ไม่มีภาระผ่อนค่ะ' -> [R154 ROUTE] เก็บเป็นยอดผ่อน 50,000 · บอททวน 'รายได้ 40,000 ผ่อน 50,000'
+#       ลูกค้าแก้ 'แจ้งผิดค่ะ ไม่มีผ่อนค่ะ รายได่ 40000' -> '[R163] … รายได้ 40000 ผ่อน 40000' (ลูกค้าต้องพิมพ์ 'ภาระผ่อนไม่มีๆๆๆ')
+#   (ข) เคส 39328594… บอททวนรายได้ 18,002 ลูกค้าแก้ '18000บวกคอมได้21000-23000' -> '[R163] … รายได้ 23000 ผ่อน 18000' (ไม่เคยพูดเรื่องผ่อน)
+#   (ค) เคส 41354736… 'ขับแกร็บมีรายเฉลี่ยเดือนละ 28,000-40,000 …ไม่เกิน1ล้าน' -> [R142] ถามกลับ 'ไม่เกิน1ล้าน' -> ตอบ 800,000 = รายได้ 800,000
+#   (ง) [NAME LOG] ชื่อในชีต = 'จ่ายตรง' (72665176…) · 'ส่งตรง สกอดี' (29720663…) — เป็นคำตอบเรื่องประวัติผ่อน
+# วิธีแก้: (ก) ข้อความ 'เลขเดียว + บอกว่าไม่มีผ่อน': เลขนั้นไม่ใช่ยอดผ่อน (ผ่อน = 0) · ตอนแก้ตัวเลข/ตอนบอทรอรายได้ = รายได้
+#   (ข) คำแก้ที่มีแต่เรื่องรายได้ (บวกคอม/โอที ฯลฯ ไม่มีคำผ่อน และยังไม่เคยมียอดผ่อน) = รายได้อย่างเดียว ไม่แยกเลขเล็กเป็นยอดผ่อน
+#   (ค) ข้อความมีรายได้ต่อเดือนชัดอยู่แล้ว + ช่วงกว้างหลักล้าน (งบ) -> ไม่ถามกลับ ให้ทางเดิมเก็บรายได้/งบ
+#   (ง) คำ 'จ่ายตรง/ส่งตรง/…' ไม่ใช่ชื่อคน
+# ย้อนกลับ: ตั้ง R221_OFF=1 หรืออัปโหลด main.py ของ commit e1a4e43 (r220)
+# ============================================================================
+_R221_OFF = os.environ.get("R221_OFF", "") == "1"
+_R221_NODEBT = re.compile(r"ไม่มี\s*(?:ภาระ)?\s*ผ่อน|ไม่ได้\s*ผ่อน|ไม่ติด\s*ผ่อน|ไม่มี\s*(?:หนี้|ภาระ|ค่างวด)|ปลอด\s*(?:ภาระ|หนี้)")
+_R221_NOTINC = re.compile(r"งบ|ราคา|วงเงิน|ยอดกู้|ค่าเช่า|ล้าน|ดาวน์|อายุ|ปี")
+_R221_PLUSW = re.compile(r"บวก|\+|รวม|คอม|โอที|(?i:\bot\b)|เบี้ย|ทิป|พิเศษ|อินเซน")
+_R221_NAMEJUNK = ("จ่ายตรง", "ส่งตรง", "ตัดตรง", "หักตรง", "โอนตรง", "ชำระตรง", "ผ่อนตรง", "จ่ายเต็ม", "จ่ายขั้นต่ำ", "จ่ายปกติ")
+
+
+def _r221_nodebt_single(msg):
+    """'เลขเดียว + บอกว่าไม่มีผ่อน' -> เลขนั้น (ไม่ใช่ยอดผ่อน) · ไม่เข้าเงื่อนไข = None"""
+    t = str(msg or "")
+    if not _R221_NODEBT.search(t):
+        return None
+    rest = _R221_NODEBT.sub(" ", t)
+    nums = _bl9._all_amounts(rest)
+    if not nums and _R216_UNITW.search(rest):            # '5 หมื่น' ตัวหนังสือ
+        nums = [int(_bl9._parse_income(rest) or 0)]
+    if len(nums) != 1 or not 5000 <= nums[0] <= 500000 or _R219_DEBTW.search(rest) or _R221_NOTINC.search(rest):
+        return None
+    return int(nums[0])
+
+
+def _r221_income_only(msg, d):
+    """คำแก้ตัวเลขหลายตัวที่พูดแต่เรื่องรายได้ -> รายได้ตัวเดียว · ไม่เข้าเงื่อนไข = None"""
+    t = str(msg or "")
+    nums = _bl9._all_amounts(t)
+    if (len(nums) < 2 or not _R221_PLUSW.search(t) or _R219_DEBTW.search(t) or _R221_NOTINC.search(t)
+            or _r162_split(t) or _r163_debt_of(d or {}) > 0 or min(nums) < 5000 or max(nums) > 500000):
+        return None
+    lo, hi = nums[-2], nums[-1]
+    if _R220_RANGE.search(t) and lo < hi <= lo * 1.5:
+        return int((lo + hi) // 2)
+    if len(nums) == 2 and re.search(r"บวก|\+", t) and nums[1] < nums[0]:
+        return int(nums[0] + nums[1])
+    return int(max(nums))
+
+
+def _r221_apply_fix(eng, st, msg):
+    try:
+        if not _R221_OFF and isinstance(st, dict):
+            d = st.setdefault("data", {})
+            v = _r221_nodebt_single(msg)
+            if v:
+                d["debt"], d["debt_baht"] = "ไม่มีผ่อน", 0; d.pop("high_burden", None)
+                print(f"[R221 NODEBT FIX] ลูกค้าแก้ว่าไม่มีผ่อน -> รายได้ {v:,} ผ่อน 0 | '{str(msg)[:50]}'")
+                return _R221_BASE_FIX(eng, st, "รายได้ " + str(v))
+            v = _r221_income_only(msg, d)
+            if v:
+                print(f"[R221 INC ONLY] คำแก้พูดแต่เรื่องรายได้ -> รายได้ {v:,} ไม่แยกเป็นยอดผ่อน | '{str(msg)[:50]}'")
+                return _R221_BASE_FIX(eng, st, "รายได้ " + str(v))
+    except Exception as _e:
+        print("[R221 FIX ERROR] " + str(_e)[:100])
+    return _R221_BASE_FIX(eng, st, msg)
+
+
+def _r221_route(eng, state, msg):
+    aw0 = state.get("awaiting") if isinstance(state, dict) else None
+    rt = _R221_BASE_ROUTE(eng, state, msg)
+    try:
+        if not _R221_OFF and rt == "debt":
+            d = state.get("data") or {}
+            v = _r221_nodebt_single(msg)
+            if v and int(d.get("debt_baht") or 0) == v:
+                d["debt_baht"] = 0; d.pop("high_burden", None)
+                if aw0 == "income" and not _bl154._income_known(d):
+                    eng._capture(state, "income", "รายได้ " + str(v))
+                print(f"[R221 NODEBT] 'ไม่มีผ่อน' + เลขเดียว {v:,} -> ผ่อน 0 ไม่เก็บเลขเป็นยอดผ่อน"
+                      + (" · เก็บเป็นรายได้ (บอทรอรายได้อยู่)" if aw0 == "income" else ""))
+    except Exception as _e:
+        print("[R221 ROUTE ERROR] " + str(_e)[:100])
+    return rt
+
+
+_R221_BASE_DECIDE = CalmBotEngine._decide
+
+
+def _decide_r221(self, msg, user_id, state, bucket, is_new):
+    skip = False
+    try:
+        if (not _R221_OFF and isinstance(state, dict) and state.get("awaiting") in ("income", "co_income")
+                and not state.get("r142_used") and not state.get("done")):
+            p = _r142_vague(msg)
+            v = _bl9._parse_income(_r142_strip(msg)) if (p and "ล้าน" in p) else None
+            if v and 5000 <= int(v) <= 500000:
+                state["r142_used"] = skip = True
+                print(f"[R221 VAGUE SKIP] {str(user_id)[:8]}… มีรายได้ต่อเดือนชัดแล้ว ({int(v):,}) — '{p}' เป็นงบ ไม่ถามกลับ")
+    except Exception as _e:
+        print("[R221 DECIDE ERROR] " + str(_e)[:100])
+    out = _R221_BASE_DECIDE(self, msg, user_id, state, bucket, is_new)
+    if skip:
+        try:
+            state["r142_used"] = False
+            state["signals"] = [s for s in (state.get("signals") or []) if "ถามตัวเลขซ้ำแล้วลูกค้ายังบอกช่วงกว้าง" not in str(s)]
+        except Exception as _e:
+            print("[R221 DECIDE ERROR] " + str(_e)[:100])
+    return out
+
+
+def _r221_name_ok(name):
+    ok = _R221_BASE_NAMEOK(name)
+    try:
+        if ok and not _R221_OFF and any(k in str(name).replace(" ", "") for k in _R221_NAMEJUNK):
+            print(f"[R221 NAME SKIP] '{str(name)[:30]}' เป็นคำตอบเรื่องประวัติผ่อน ไม่ใช่ชื่อ")
+            return False
+    except Exception as _e:
+        print("[R221 NAME ERROR] " + str(_e)[:80])
+    return ok
+
+
+try:
+    CalmBotEngine._decide = _decide_r221
+    _R221_BASE_FIX, _R221_BASE_ROUTE, _R221_BASE_NAMEOK = _r163_apply_fix, _r154_route, _r213_ok
+    _r163_apply_fix, _r154_route, _r213_ok = _r221_apply_fix, _r221_route, _r221_name_ok
+    print("[R221] 'เลข + ไม่มีผ่อน' ไม่เก็บเป็นยอดผ่อน · คำแก้ 'บวกคอมได้ A-B' = รายได้อย่างเดียว · มีรายได้ชัดแล้วไม่ถามกลับเรื่องงบ · 'จ่ายตรง' ไม่ใช่ชื่อ"
+          + (" · ปิดอยู่ (R221_OFF=1)" if _R221_OFF else ""))
+except Exception as _e:
+    print("[R221 INSTALL ERROR] " + str(_e))
+
+
+def _r221_selftest(which):
+    try:
+        if which == "fn":
+            return (not _r213_ok("จ่ายตรง") and not _r213_ok("ส่งตรง สกอดี") and _r213_ok("สมชาย") and _r213_ok("ตรงจิตร")
+                    and _r221_nodebt_single("ไม่มีหนี้ ผ่อนบ้าน 12000") is None and _r221_nodebt_single("งบ 2 ล้าน ไม่มีภาระ") is None
+                    and _r221_nodebt_single("ไม่มีผ่อนรถแล้ว เหลือบัตร 5000") is None and _r221_nodebt_single("อายุ 45 ไม่มีภาระ") is None
+                    and _r221_income_only("60000 10000", {}) is None and _r221_income_only("รายได้ 60000 ผ่อน 10000", {}) is None
+                    and _r221_income_only("18000 บวกคอม 5000", {}) == 23000
+                    and _r221_income_only("18000บวกคอมได้21000-23000", {"debt_baht": 5000}) is None)
+        if which in ("fix_nodebt", "fix_keep"):
+            st = {"data": {"income": "40000", "income_baht": 40000, "debt": "5 หมื่น", "debt_baht": 50000, "high_burden": True}, "signals": []}
+            ok = _r163_apply_fix(CalmBotEngine(), st, "แจ้งผิดค่ะ ไม่มีผ่อนค่ะ รายได่ 40000" if which == "fix_nodebt" else "รายได้ 60000 ผ่อน 10000")
+            d = st["data"]
+            if which == "fix_keep":
+                return bool(ok) and _r163_inc_of(d) == 60000 and d.get("debt_baht") == 10000
+            return bool(ok) and _r163_inc_of(d) == 40000 and d.get("debt_baht") == 0 and not d.get("high_burden")
+    except Exception as _e:
+        print("[R221 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    eng = CalmBotEngine()
+    eng._send_to_sheets = eng._get_fb_name = lambda *a, **k: ""
+    P, U = "102444118935634", "__R221_" + which + "_" + str(time.time_ns() % 10 ** 12) + "__"
+    sk, _key = P + ":" + U, _bl9.ANTHROPIC_API_KEY
+    _bl9.ANTHROPIC_API_KEY = ""
+    _lead_states[sk] = {"data": {"objective": "ปล่อยเช่า"}, "signals": [], "asked": {},
+                        "awaiting": "income", "page_id": P, "last_seen": int(time.time()), "psid": U}
+
+    def say(t):
+        out = eng.process(t, U, page_id=P)
+        return str(out[0] if isinstance(out, tuple) else out)
+    st = lambda: _lead_states.get(sk) or {}
+    dd = lambda: st().get("data") or {}
+    try:
+        if which == "route":
+            say("5 หมื่น ไม่มีภาระผ่อนค่ะ")
+            return _r163_inc_of(dd()) == 50000 and dd().get("debt_baht") == 0 and not dd().get("high_burden")
+        if which == "plus":
+            say("เงินเดือน 18,002 เวอร์ชั่นได้ประมาณ 20,000")
+            if not st().get("r163_pending"):
+                return False
+            say("18000บวกคอมได้21000-23000")
+            return _r163_inc_of(dd()) == 22000 and not dd().get("debt_baht")
+        if which == "vague":
+            r = say("ขับแกร็บมีรายเฉลี่ยเดือนละ 28,000-40,000 งบไม่เกิน1ล้าน")
+            ok1 = (_r163_inc_of(dd()) == 40000 and "ไม่เกิน1ล้าน" not in r and not st().get("r142_used")
+                   and not any("ถามตัวเลขซ้ำ" in str(s) for s in st().get("signals") or []))
+            say("ประมาณ 800,000 บาทครับ")
+            return ok1 and _r163_inc_of(dd()) == 40000
+        return False
+    except Exception as _e:
+        print("[R221 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+    finally:
+        _bl9.ANTHROPIC_API_KEY = _key
+        _lead_states.pop(sk, None); _conversations.pop(U, None); _conversations.pop(sk, None)
+
+
+try:
+    _R124_EXAM.extend([
+        ("RV1", "'5 หมื่น ไม่มีภาระผ่อนค่ะ' ตอนบอทรอรายได้ -> รายได้ 50,000 ผ่อน 0 (r221)", "_r221_selftest", ("route",), ("truthy", ""),
+         "log จริง 31 ธ.ค. เคส 30280167…: เดิม [R154 ROUTE] เก็บ 50,000 เป็นยอดผ่อน"),
+        ("RV2", "แก้ 'แจ้งผิดค่ะ ไม่มีผ่อนค่ะ รายได่ 40000' -> รายได้ 40,000 ผ่อน 0 (r221)", "_r221_selftest", ("fix_nodebt",), ("truthy", ""),
+         "log จริง 31 ธ.ค. เคส 30280167…: เดิม '[R163] … รายได้ 40000 ผ่อน 40000'"),
+        ("RV3", "แก้ '18000บวกคอมได้21000-23000' -> รายได้ 22,000 ไม่มียอดผ่อน (r221)", "_r221_selftest", ("plus",), ("truthy", ""),
+         "log จริง 31 ธ.ค. เคส 39328594…: เดิม '[R163] … รายได้ 23000 ผ่อน 18000'"),
+        ("RV4", "'…เดือนละ 28,000-40,000 งบไม่เกิน1ล้าน' ไม่ถามกลับเรื่องงบ · คำตอบ 800,000 ไม่ทับรายได้ (r221)", "_r221_selftest", ("vague",), ("truthy", ""),
+         "log จริง 31 ธ.ค. เคส 41354736…: เดิม [R142] ถามกลับ แล้ว 800,000 ถูกเก็บเป็นรายได้ ([R179 HIGH])"),
+        ("RV5", "'จ่ายตรง' / 'ส่งตรง สกอดี' ไม่ใช่ชื่อ · ตัวกรองไม่กินเคสเดิม (r221)", "_r221_selftest", ("fn",), ("truthy", ""),
+         "log จริง 31 ธ.ค. [NAME LOG] 72665176… / 29720663… · ของเดิมต้องไม่เสีย"),
+        ("RV6", "แก้ 'รายได้ 60000 ผ่อน 10000' ยังอ่านสองช่องเหมือนเดิม (r221)", "_r221_selftest", ("fix_keep",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+    ])
+    print("[R221] ข้อสอบ 6 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R221 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
