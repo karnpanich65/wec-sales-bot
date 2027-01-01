@@ -22970,6 +22970,146 @@ except Exception as _e:
     print("[R221 EXAM ERROR] " + str(_e))
 
 
+# ============================================================================
+# r222 — 2 ม.ค. 2570 (Growth Loop อัตโนมัติ · แก้เฉพาะเทคนิค ไม่แตะถ้อยคำ/เกณฑ์/เกรด)
+# อาการจาก log จริง 1 ม.ค. 2570:
+#   (ก) เคส 30820601… (เพจ …793) บอททวน 'รายได้ 30,000 ผ่อน 10,000' ลูกค้าแก้ 'เงินได้ ได้ยุที่45,000 ผ่อนอยู่20,000'
+#       -> '[R163] ลูกค้าแก้ตัวเลข -> รายได้ 30000 ผ่อน 65000' (สองเลขถูกบวกเป็นยอดผ่อน · รายได้ไม่ถูกแก้) บอทแจ้งภาระสูงซ้ำ
+#   (ข) เคสเดียวกัน [NAME CHAT] ชื่อ = 'แค่ของผม' (เป็นคำตอบเรื่องหนี้ ไม่ใช่ชื่อ)
+#   (ค) เคส 17089715… (IG เพจ …634) 'จะโทรตอนนี้ไม่สะดวกค่ะ' -> [R200 CALLNOW] + [COMPLAINT] 'ลูกค้าขอให้โทรทันที' (ลูกค้าบอกว่าไม่สะดวก)
+# วิธีแก้: (ก) คำแก้ที่มีเลข 2 ตัว ตัวหนึ่งมีคำรายได้นำหน้า อีกตัวมีคำผ่อนนำหน้า และตัวแยกเดิม (r162) ไม่รู้จัก
+#       -> จัดรูปเป็น 'รายได้ X ผ่อน Y' แล้วส่งเข้าทางเดิม ([R222 PAIR FIX])
+#   (ข) 'แค่…/ของผม/ของหนู/คนเดียว…' ไม่ใช่ชื่อคน ([R222 NAME SKIP])
+#   (ค) ประโยคโทรที่บอกว่า 'ไม่สะดวก/อย่าเพิ่งโทร/ไม่ต้องโทร' ไม่นับเป็นขอให้โทรทันที ([R222 CALLNOW SKIP]) ปล่อยเข้าทางเดิม
+# ย้อนกลับ: ตั้ง R222_OFF=1 หรืออัปโหลด main.py ของ commit 44a880f (r221)
+# ============================================================================
+_R222_OFF = os.environ.get("R222_OFF", "") == "1"
+_R222_INCW = re.compile(r"เงินได้|รายได้|รายรับ|เงินเดือน|รับสุทธิ|ได้\s*(?:อยู่|ยุ|หยู่|ยู่)?\s*ที่")
+_R222_NAMEJUNK = re.compile(r"^(?:แค่|เฉพาะ)|ของ(?:ผม|หนู|ฉัน|ดิฉัน|เรา|ตัวเอง|แฟน)|คนเดียว")
+_R222_NOCALL = re.compile(r"ไม่สะดวก|อย่า(?:เพิ่ง|พึ่ง)โทร|ไม่ต้องโทร|ห้ามโทร|ไม่อยากให้โทร")
+
+
+def _r222_pair(msg):
+    """คำแก้ 'คำรายได้ X … คำผ่อน Y' ที่ r162 ไม่รู้จัก -> (รายได้, ผ่อน) · ไม่เข้าเงื่อนไข = None"""
+    t = str(msg or "")
+    if _r162_split(t) or _R221_NOTINC.search(t) or _R221_NODEBT.search(t):
+        return None
+    ms = list(re.finditer(r"\d[\d,]*(?:\.\d+)?", t))
+    if len(ms) != 2:
+        return None
+    vals, kinds, prev = [], [], 0
+    for x in ms:
+        lab = t[prev:x.start()]
+        inc, debt = bool(_R222_INCW.search(lab)), bool(_R219_DEBTW.search(lab))
+        if inc == debt:
+            return None
+        kinds.append("inc" if inc else "debt")
+        vals.append(int(float(x.group(0).replace(",", ""))))
+        prev = x.end()
+    if sorted(kinds) != ["debt", "inc"] or sorted(vals) != sorted(_bl9._all_amounts(t)):
+        return None
+    iv, dv = (vals[0], vals[1]) if kinds[0] == "inc" else (vals[1], vals[0])
+    if not (5000 <= iv <= 500000 and 500 <= dv <= 500000):
+        return None
+    return iv, dv
+
+
+def _r222_apply_fix(eng, st, msg):
+    try:
+        if not _R222_OFF and isinstance(st, dict):
+            p = _r222_pair(msg)
+            if p:
+                print(f"[R222 PAIR FIX] คำแก้ 'รายได้ {p[0]:,} / ผ่อน {p[1]:,}' อ่านแยกสองช่อง | '{str(msg)[:50]}'")
+                return _R222_BASE_FIX(eng, st, "รายได้ " + str(p[0]) + " ผ่อน " + str(p[1]))
+    except Exception as _e:
+        print("[R222 FIX ERROR] " + str(_e)[:100])
+    return _R222_BASE_FIX(eng, st, msg)
+
+
+def _r222_name_ok(name):
+    ok = _R222_BASE_NAMEOK(name)
+    try:
+        if ok and not _R222_OFF and _R222_NAMEJUNK.search(str(name).replace(" ", "")):
+            print(f"[R222 NAME SKIP] '{str(name)[:30]}' ไม่ใช่ชื่อ (คำตอบเรื่องอื่น)")
+            return False
+    except Exception as _e:
+        print("[R222 NAME ERROR] " + str(_e)[:80])
+    return ok
+
+
+class _R222CallNow(object):
+    """ครอบตัวจับ 'ขอให้โทรทันที' ของ r200: ประโยคโทรที่ลูกค้าบอกว่าไม่สะดวก = ไม่ใช่การขอให้โทร"""
+
+    def __init__(self, base):
+        self._b = base
+
+    def search(self, s, *a, **k):
+        mm = self._b.search(s, *a, **k)
+        try:
+            if mm and not _R222_OFF and mm.group(1) and _R222_NOCALL.search(str(s)):
+                print(f"[R222 CALLNOW SKIP] ลูกค้าบอกว่าไม่สะดวก/ไม่ให้โทร — ไม่นับเป็นขอให้โทรทันที | '{str(s)[:40]}'")
+                return None
+        except Exception as _e:
+            print("[R222 CALLNOW ERROR] " + str(_e)[:80])
+        return mm
+
+    def __getattr__(self, n):
+        return getattr(self._b, n)
+
+
+try:
+    _R222_BASE_FIX, _R222_BASE_NAMEOK = _r163_apply_fix, _r213_ok
+    _r163_apply_fix, _r213_ok = _r222_apply_fix, _r222_name_ok
+    _R200_CALLNOW = _R222CallNow(_R200_CALLNOW)
+    print("[R222] คำแก้ 'เงินได้ X ผ่อนอยู่ Y' อ่านแยกสองช่อง · 'แค่ของผม' ไม่ใช่ชื่อ · 'โทรตอนนี้ไม่สะดวก' ไม่นับเป็นขอให้โทรทันที"
+          + (" · ปิดอยู่ (R222_OFF=1)" if _R222_OFF else ""))
+except Exception as _e:
+    print("[R222 INSTALL ERROR] " + str(_e))
+
+
+def _r222_selftest(which):
+    try:
+        if which in ("pair", "pair_keep"):
+            st = {"data": {"income": "30,000++", "income_baht": 30000, "debt": "3) 5,000-15,000", "debt_baht": 10000, "high_burden": True}, "signals": []}
+            ok = _r163_apply_fix(CalmBotEngine(), st, "เงินได้ ได้ยุที่45,000 ผ่อนอยู่20,000" if which == "pair" else "รายได้ 60000 ผ่อน 10000")
+            d = st["data"]
+            if which == "pair_keep":
+                return bool(ok) and _r163_inc_of(d) == 60000 and d.get("debt_baht") == 10000
+            return bool(ok) and _r163_inc_of(d) == 45000 and d.get("debt_baht") == 20000
+        if which == "name":
+            return (not _r213_ok("แค่ของผม") and not _r213_ok("ของหนูคนเดียว") and _r213_ok("สมชาย") and _r213_ok("ของขวัญ")
+                    and _r213_ok("แคท") and not _r213_ok("จ่ายตรง"))
+        if which == "call":
+            s = lambda x: bool(_R200_CALLNOW.search(x.replace(" ", "")))
+            return (not s("จะโทรตอนนี้ไม่สะดวกค่ะ") and not s("อย่าเพิ่งโทรตอนนี้นะคะ") and s("โทรมาตอนนี้ได้เลยครับ")
+                    and s("โทรมาได้เลยค่ะ") and s("ยังไม่มีใครติดต่อมาเลย") and s("ไม่มีใครโทรมาเลย ไม่สะดวกรอแล้ว"))
+        if which == "fn":
+            return (_r222_pair("ผ่อนอยู่ 20,000 เงินได้ 45,000") == (45000, 20000) and _r222_pair("เงินเดือน 30000 โอที 5000") is None
+                    and _r222_pair("45000 20000") is None and _r222_pair("รายได้ 45,000 งบ 2,000,000") is None
+                    and _r222_pair("เงินได้ 45,000 ไม่มีผ่อน 20,000") is None and _r222_pair("รายได้ 30000") is None)
+    except Exception as _e:
+        print("[R222 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+    return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("RW1", "แก้ 'เงินได้ ได้ยุที่45,000 ผ่อนอยู่20,000' -> รายได้ 45,000 ผ่อน 20,000 (r222)", "_r222_selftest", ("pair",), ("truthy", ""),
+         "log จริง 1 ม.ค. เคส 30820601…: เดิม '[R163] … รายได้ 30000 ผ่อน 65000'"),
+        ("RW2", "'แค่ของผม' / 'ของหนูคนเดียว' ไม่ใช่ชื่อ · 'ของขวัญ' 'แคท' ยังเป็นชื่อ (r222)", "_r222_selftest", ("name",), ("truthy", ""),
+         "log จริง 1 ม.ค. [NAME CHAT] 30820601… = 'แค่ของผม'"),
+        ("RW3", "'จะโทรตอนนี้ไม่สะดวกค่ะ' ไม่นับเป็นขอให้โทรทันที · 'โทรมาได้เลย' ยังนับ (r222)", "_r222_selftest", ("call",), ("truthy", ""),
+         "log จริง 1 ม.ค. เคส 17089715…: เดิม [R200 CALLNOW] + [COMPLAINT] ลูกค้าขอให้โทรทันที"),
+        ("RW4", "ตัวจับคู่รายได้/ผ่อน ไม่กินข้อความที่ไม่ใช่คู่ (r222)", "_r222_selftest", ("fn",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+        ("RW5", "แก้ 'รายได้ 60000 ผ่อน 10000' ยังอ่านสองช่องเหมือนเดิม (r222)", "_r222_selftest", ("pair_keep",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย"),
+    ])
+    print("[R222] ข้อสอบ 5 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R222 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
