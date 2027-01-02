@@ -23110,6 +23110,127 @@ except Exception as _e:
     print("[R222 EXAM ERROR] " + str(_e))
 
 
+
+# ======================================================================
+# r223 — 2 ม.ค. 2570 (Gift ส่งภาพแชท IG: "พวกนี้ส่งสแปมคลิป แก้ไง")
+# อาการ: บัญชี IG แชร์รีล/สตอรี่เข้ามาเรื่อยๆ · คลิปที่มี "คำบรรยายติดมา" เช่น
+#   'นางฟ้า จิป & เจี๊ยบ ๆ กลับบ้านเรารักรออยู่นะจ๊ะ' มาถึงบอทเป็นข้อความ -> บอทตอบ
+#   'ขอโทษครับ ผมไม่เข้าใจคำถามนะครับ' (เปลืองค่า AI + ดูเป็นบอท) · คลิปที่ไม่มีตัวหนังสือบอทข้ามอยู่แล้ว
+# แก้ (ชั้นนอกสุด ครอบ process_event แบบ r195):
+#   ข้อความที่แนบ "ของแชร์" (รีล/โพสต์/สตอรี่) และตัวหนังสือที่ติดมาไม่มีคำเกี่ยวกับงานเราเลย
+#   = คำบรรยายคลิป ไม่ใช่คำถามลูกค้า -> เงียบ ไม่เรียก AI ไม่ลงชีต · log [R223 MEDIA SHARE]
+#   มีคำเกี่ยวกับงาน (สนใจ/ห้อง/คอนโด/ราคา/เช่า/ซื้อ/กู้/ผ่อน/เบอร์/?) = ผ่านตามเดิม (ห้ามทิ้งลูกค้าจริง)
+#   รูป/ไฟล์/เสียง + ข้อความ = ผ่านตามเดิม (เช่น ส่งสลิปพร้อมข้อความ)
+#   [R223 DIAG] พิมพ์ชนิดของแนบที่มากับข้อความ (ไม่พิมพ์เนื้อหา) ไว้ปรับรายการชนิดรอบหน้า
+# ไม่แตะถ้อยคำ/เกณฑ์/เกรด · ปิด: R223_OFF=1 · ย้อนกลับ: อัปโหลด main.py ของ commit 641d325 (r222)
+# ======================================================================
+_R223_OFF = os.environ.get("R223_OFF", "") == "1"
+_R223_SHARE_TYPES = ("share", "ig_reel", "reel", "ig_post", "post", "story_mention", "ig_story", "story", "clip")
+_R223_BIZ = re.compile(
+    r"สนใจ|ห้อง|คอนโด|บ้าน(?!เรา)|ราคา|เช่า|ซื้อ|ขาย|กู้|ผ่อน|ดาวน์|ลงทุน|วงเงิน|รายได้|เงินเดือน|โครงการ|ทำเล|"
+    r"เท่าไ|กี่บาท|ยังไง|อย่างไร|ไหม|มั้ย|หรือเปล่า|ติดต่อ|โทร|เบอร์|ไลน์|line|\?|"
+    r"0\d{1,2}[- ]?\d{3}[- ]?\d{4}|\d{4,}", re.I)
+_R223_STATS = {"skipped": 0}
+
+
+def _r223_types(m):
+    try:
+        return [str((a or {}).get("type") or "").lower() for a in (m.get("attachments") or []) if isinstance(a, dict)]
+    except Exception:
+        return []
+
+
+def _r223_is_share_caption(m):
+    """True = ข้อความนี้คือคำบรรยายของรีล/โพสต์/สตอรี่ที่แชร์มา ไม่ใช่คำถามลูกค้า"""
+    try:
+        txt = str(m.get("text") or "").strip()
+        if not txt:
+            return False
+        ts = _r223_types(m)
+        if not ts or not all(t in _R223_SHARE_TYPES for t in ts):
+            return False
+        return not _R223_BIZ.search(txt)
+    except Exception:
+        return False
+
+
+try:
+    _R223_BASE_PROCESS_EVENT = process_event
+
+    def process_event(event, platform="facebook", page_id=""):  # noqa: F811
+        if not _R223_OFF:
+            try:
+                ev = event or {}
+                m = ev.get("message") or {}
+                if isinstance(m, dict) and m.get("text") and m.get("attachments") and not m.get("is_echo"):
+                    snd = str((ev.get("sender") or {}).get("id") or "")
+                    print(f"[R223 DIAG] ({platform}) {snd[:8]}… ข้อความมาพร้อมของแนบ ชนิด={_r223_types(m)}")
+                    if _r223_is_share_caption(m):
+                        _R223_STATS["skipped"] += 1
+                        print(f"[R223 MEDIA SHARE] ({platform}) {snd[:8]}… แชร์คลิป/โพสต์พร้อมคำบรรยาย — "
+                              "เงียบ ไม่เรียก AI ไม่ลงชีต · รวม " + str(_R223_STATS["skipped"]))
+                        return None
+            except Exception as _e:
+                print("[R223 ERROR] " + str(_e)[:80])
+        return _R223_BASE_PROCESS_EVENT(event, platform, page_id)
+
+    print("[R223] คลิป/โพสต์ที่แชร์มาพร้อมคำบรรยาย (ไม่มีคำเกี่ยวกับงาน) = เงียบ ไม่เรียก AI"
+          + (" · ปิดอยู่ (R223_OFF=1)" if _R223_OFF else ""))
+except Exception as _e:
+    print("[R223 INSTALL ERROR] " + str(_e))
+
+
+def _r223_selftest(which):
+    try:
+        A = lambda t: [{"type": t, "payload": {"url": "https://x"}}]
+        if which == "caption":
+            return (_r223_is_share_caption({"text": "นางฟ้า จิป & เจี๊ยบ ๆ กลับบ้านเรารักรออยู่นะจ๊ะ", "attachments": A("ig_reel")})
+                    and _r223_is_share_caption({"text": "ฝันดีนะคะ 😊", "attachments": A("share")})
+                    and _r223_is_share_caption({"text": "Good morning", "attachments": A("story_mention")}))
+        if which == "real_customer":
+            return not (_r223_is_share_caption({"text": "สนใจห้องนี้ครับ ราคาเท่าไหร่", "attachments": A("share")})
+                        or _r223_is_share_caption({"text": "อันนี้ยังมีไหมคะ", "attachments": A("ig_reel")})
+                        or _r223_is_share_caption({"text": "0812345678", "attachments": A("share")})
+                        or _r223_is_share_caption({"text": "นี่สลิปเงินเดือนค่ะ", "attachments": A("image")})
+                        or _r223_is_share_caption({"text": "เอกสารตามนี้", "attachments": A("file")})
+                        or _r223_is_share_caption({"text": "สวัสดีครับ"})
+                        or _r223_is_share_caption({"attachments": A("ig_reel")}))
+        if which == "wired":
+            calls = []
+            global _R223_BASE_PROCESS_EVENT
+            base = _R223_BASE_PROCESS_EVENT
+            n0 = _R223_STATS["skipped"]
+            try:
+                _R223_BASE_PROCESS_EVENT = lambda e, pf="facebook", pg="": calls.append(1) or "PASSED"
+                import io as _io223, contextlib as _cl223
+                with _cl223.redirect_stdout(_io223.StringIO()):
+                    r1 = process_event({"sender": {"id": "__R223__"}, "message": {"text": "ฝันดีนะจ๊ะที่รัก", "attachments": A("ig_reel")}}, "instagram", "1")
+                    r2 = process_event({"sender": {"id": "__R223__"}, "message": {"text": "สนใจคอนโดครับ", "attachments": A("ig_reel")}}, "instagram", "1")
+                    r3 = process_event({"sender": {"id": "__R223__"}, "message": {"text": "สวัสดีครับ"}}, "instagram", "1")
+                return r1 is None and r2 == "PASSED" and r3 == "PASSED" and len(calls) == 2
+            finally:
+                _R223_BASE_PROCESS_EVENT = base
+                _R223_STATS["skipped"] = n0
+        return False
+    except Exception as _e:
+        print("[R223 SELFTEST ERROR] " + which + " " + str(_e)[:80])
+        return False
+
+
+try:
+    _R124_EXAM.extend([
+        ("SX1", "คลิป/สตอรี่ที่แชร์มาพร้อมคำบรรยาย ไม่ใช่คำถามลูกค้า = ไม่ตอบ (r223)", "_r223_selftest", ("caption",), ("truthy", ""),
+         "ภาพจริง 2 ม.ค. 70 (IG): รีล + 'นางฟ้า จิป & เจี๊ยบ ๆ กลับบ้านเรารักรออยู่นะจ๊ะ' -> บอทตอบ 'ขอโทษครับ ผมไม่เข้าใจคำถามนะครับ'"),
+        ("SX2", "ลูกค้าจริงแชร์โพสต์พร้อมคำถาม / ส่งรูป-ไฟล์พร้อมข้อความ / พิมพ์ปกติ ยังตอบเหมือนเดิม (r223)", "_r223_selftest", ("real_customer",), ("truthy", ""),
+         "ของเดิมต้องไม่เสีย: ห้ามทิ้งลูกค้าจริง"),
+        ("SX3", "ตัวครอบ process_event: คำบรรยายคลิปเงียบ · คำถามจริงผ่านต่อ (r223)", "_r223_selftest", ("wired",), ("truthy", ""),
+         "ต่อสายจริง ไม่ใช่แค่ฟังก์ชันตรวจ"),
+    ])
+    print("[R223] ข้อสอบ 3 ข้อ · รวม " + str(len(_R124_EXAM)) + " ข้อ")
+except Exception as _e:
+    print("[R223 EXAM ERROR] " + str(_e))
+
+
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     print(f"WEC Bot v3.3 starting on port {port}")
